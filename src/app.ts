@@ -47,6 +47,7 @@ app.use(express.json({ limit: "1mb", strict: true }));
 
 app.use("/health", healthRouter);
 app.use("/api", apiLimiter);
+app.use("/api/qrs", qrsRouter);
 app.use("/api/v1/qrs", qrsRouter);
 app.use("/api/folders", foldersRouter);
 app.use("/api/presets", presetsRouter);

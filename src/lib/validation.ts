@@ -4,6 +4,13 @@ import { routingRulesSchema } from "./routing.js";
 
 const safeTitle = z.string().trim().min(1).max(120).optional();
 const folderId = z.string().trim().min(1).max(64).optional();
+function isHttpUrl(value: string): boolean {
+  try {
+    return ["http:", "https:"].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}
 const expiry = z.coerce
   .date()
   .refine(
@@ -33,10 +40,7 @@ const bioLink = z.object({
   url: z
     .string()
     .url()
-    .refine(
-      (value) => ["http:", "https:"].includes(new URL(value).protocol),
-      "Only http(s) URLs are allowed",
-    ),
+    .refine(isHttpUrl, "Only http(s) URLs are allowed"),
 });
 const bioLinks = z.array(bioLink).max(20);
 const themeColor = z
@@ -65,10 +69,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
     url: z
       .string()
       .url()
-      .refine(
-        (value) => ["http:", "https:"].includes(new URL(value).protocol),
-        "Only http(s) URLs are allowed",
-      ),
+      .refine(isHttpUrl, "Only http(s) URLs are allowed"),
     routingRules: routingRulesSchema.optional(),
     expiresAt: expiry,
     maxScans: z.number().int().positive().max(10_000_000).optional(),
@@ -108,10 +109,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
     avatarUrl: z
       .string()
       .url()
-      .refine(
-        (value) => ["http:", "https:"].includes(new URL(value).protocol),
-        "Only http(s) URLs are allowed",
-      )
+      .refine(isHttpUrl, "Only http(s) URLs are allowed")
       .optional(),
     themeColor,
     links: bioLinks,
@@ -132,10 +130,7 @@ export const updateQrSchema = z
     url: z
       .string()
       .url()
-      .refine(
-        (value) => ["http:", "https:"].includes(new URL(value).protocol),
-        "Only http(s) URLs are allowed",
-      )
+      .refine(isHttpUrl, "Only http(s) URLs are allowed")
       .optional(),
     routingRules: routingRulesSchema.nullable().optional(),
     folderId: z.string().trim().min(1).max(64).nullable().optional(),

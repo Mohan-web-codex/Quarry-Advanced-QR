@@ -2,6 +2,14 @@ import { z } from "zod";
 
 const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
+function isHttpUrl(value: string): boolean {
+  try {
+    return ["http:", "https:"].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}
+
 export const redirectRuleSchema = z.object({
   id: z.string().trim().min(1).max(40).optional(),
   startTime: z.string().regex(timePattern, "startTime must use HH:MM"),
@@ -10,10 +18,7 @@ export const redirectRuleSchema = z.object({
   targetUrl: z
     .string()
     .url()
-    .refine(
-      (value) => ["http:", "https:"].includes(new URL(value).protocol),
-      "Only http(s) URLs are allowed",
-    ),
+    .refine(isHttpUrl, "Only http(s) URLs are allowed"),
 });
 
 export const routingRulesSchema = z.object({

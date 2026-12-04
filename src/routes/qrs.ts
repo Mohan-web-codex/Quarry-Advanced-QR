@@ -20,6 +20,12 @@ import type { CreateQrInput } from "../lib/validation.js";
 import { customSlugStatus, normalizeCustomSlug } from "../lib/slugs.js";
 import { optionalOwnerId, requireOwner } from "../middleware/owner.js";
 import { routingRulesSchema } from "../lib/routing.js";
+import {
+  bulkCreatePayloadSchema,
+  validateBulkRows,
+  type BulkRowError,
+  type ValidatedBulkRow,
+} from "../lib/bulk.js";
 
 export const qrsRouter = Router();
 
@@ -116,6 +122,144 @@ qrsRouter.get("/check-slug", async (req, res) => {
     select: { id: true },
   });
   res.json({ slug, available: !existing, reason: existing ? "taken" : null });
+});
+
+qrsRouter.post("/bulk", requireOwner, async (req, res) => {
+  const envelope = bulkCreatePayloadSchema.parse(req.body);
+  const rawRows = Array.isArray(envelope) ? envelope : envelope.rows;
+  const { validRows, errors } = validateBulkRows(rawRows);
+  const allErrors: BulkRowError[] = [...errors];
+
+  const candidateSlugs = validRows
+    .map((row) => row.customSlug)
+    .filter((slug): slug is string => Boolean(slug));
+  const candidateFolderIds = Array.from(
+    new Set(
+      validRows
+        .map((row) => row.folderId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+
+  const [existingSlugs, ownedFolders] = await Promise.all([
+    candidateSlugs.length > 0
+      ? prisma.qrCode.findMany({
+          where: { slug: { in: candidateSlugs } },
+          select: { slug: true },
+        })
+      : Promise.resolve([]),
+    candidateFolderIds.length > 0
+      ? prisma.folder.findMany({
+          where: { id: { in: candidateFolderIds }, userId: req.owner!.userId },
+          select: { id: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const takenSlugSet = new Set(existingSlugs.map((item) => item.slug));
+  const ownedFolderSet = new Set(ownedFolders.map((item) => item.id));
+  const insertableRows: ValidatedBulkRow[] = [];
+
+  for (const row of validRows) {
+    if (row.customSlug && takenSlugSet.has(row.customSlug)) {
+      allErrors.push({
+        rowIndex: row.rowIndex,
+        label: row.label,
+        message: `Custom slug "${row.customSlug}" is already in use`,
+      });
+      continue;
+    }
+    if (row.folderId && !ownedFolderSet.has(row.folderId)) {
+      allErrors.push({
+        rowIndex: row.rowIndex,
+        label: row.label,
+        message: "Referenced folder was not found",
+      });
+      continue;
+    }
+    insertableRows.push(row);
+  }
+
+  allErrors.sort((a, b) => a.rowIndex - b.rowIndex);
+
+  if (insertableRows.length === 0) {
+    res.status(400).json({ created: [], errors: allErrors });
+    return;
+  }
+
+  const usedSlugs = new Set<string>(candidateSlugs);
+  const needGeneratedCount = insertableRows.filter((r) => !r.customSlug).length;
+  const generatedPool: string[] = [];
+  let attempts = 0;
+  while (generatedPool.length < needGeneratedCount && attempts < 10) {
+    attempts += 1;
+    const needed = needGeneratedCount - generatedPool.length;
+    const batchCandidates: string[] = [];
+    for (let i = 0; i < needed + 4; i += 1) {
+      const candidate = randomToken(8);
+      if (!usedSlugs.has(candidate)) {
+        usedSlugs.add(candidate);
+        batchCandidates.push(candidate);
+      }
+    }
+    const existing = await prisma.qrCode.findMany({
+      where: { slug: { in: batchCandidates } },
+      select: { slug: true },
+    });
+    const collided = new Set(existing.map((e) => e.slug));
+    for (const candidate of batchCandidates) {
+      if (!collided.has(candidate) && generatedPool.length < needGeneratedCount) {
+        generatedPool.push(candidate);
+      }
+    }
+  }
+  if (generatedPool.length < needGeneratedCount) {
+    throw new HttpError(503, "Could not allocate public QR slugs", "SLUG_ALLOCATION_FAILED");
+  }
+
+  const prepared = await Promise.all(
+    insertableRows.map(async (row) => {
+      const slug = row.customSlug ?? generatedPool.shift()!;
+      const manageToken = randomToken(32);
+      const manageTokenHash = await hashSecret(manageToken);
+      return { row, slug, manageTokenHash };
+    }),
+  );
+
+  const createdRecords = await prisma.$transaction(
+    async (tx: Prisma.TransactionClient) => {
+      const inserted = [];
+      for (const item of prepared) {
+        const record = await tx.qrCode.create({
+          data: {
+            slug: item.slug,
+            kind: "URL",
+            title: item.row.label,
+            payload: JSON.stringify({ url: item.row.targetUrl }),
+            userId: req.owner!.userId,
+            folderId: item.row.folderId,
+            routingRules: Prisma.JsonNull,
+            manageTokenHash: item.manageTokenHash,
+          },
+        });
+        inserted.push({
+          rowIndex: item.row.rowIndex,
+          id: record.id,
+          label: record.title ?? item.row.label,
+          slug: record.slug,
+          shortUrl: publicUrl(record.slug),
+          targetUrl: item.row.targetUrl,
+          folderId: record.folderId,
+        });
+      }
+      return inserted;
+    },
+  );
+
+  res.status(201).json({
+    created: createdRecords,
+    errors: allErrors,
+  });
 });
 
 qrsRouter.get("/", requireOwner, async (req, res) => {
