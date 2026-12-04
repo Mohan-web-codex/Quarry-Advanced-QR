@@ -9,6 +9,10 @@ declare global {
         slug: string;
         token?: string;
       };
+      owner?: {
+        userId: string;
+        token: string;
+      };
       prisma?: PrismaClient;
     }
   }

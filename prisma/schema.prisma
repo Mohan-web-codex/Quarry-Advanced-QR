@@ -28,6 +28,9 @@ model QrCode {
   kind           QrKind
   title          String?      @db.VarChar(120)
   payload        String       @db.Text
+  userId         String?      @map("user_id") @db.VarChar(128)
+  folderId       String?      @map("folder_id")
+  routingRules   Json?        @map("routing_rules")
   manageTokenHash String      @db.VarChar(128)
   pinHash        String?      @db.VarChar(256)
   expiresAt      DateTime?
@@ -38,10 +41,14 @@ model QrCode {
   updatedAt      DateTime     @updatedAt
   asset          Asset?
   bioPage        BioPage?
+  folder         Folder?      @relation(fields: [folderId], references: [id], onDelete: SetNull)
   scans          ScanEvent[]
 
   @@index([createdAt])
   @@index([expiresAt])
+  @@index([userId, createdAt])
+  @@index([folderId])
+  @@map("qr_codes")
 }
 
 model BioPage {
@@ -100,4 +107,29 @@ model ScanEvent {
   qr         QrCode   @relation(fields: [qrId], references: [id], onDelete: Cascade)
 
   @@index([qrId, scannedAt])
+}
+
+model Folder {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id") @db.VarChar(128)
+  name      String   @db.VarChar(80)
+  color     String   @db.VarChar(7)
+  createdAt DateTime @default(now()) @map("created_at")
+  qrs       QrCode[]
+
+  @@unique([userId, name])
+  @@index([userId, createdAt])
+  @@map("folders")
+}
+
+model StylePreset {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id") @db.VarChar(128)
+  name      String   @db.VarChar(80)
+  config    Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, name])
+  @@index([userId, createdAt])
+  @@map("style_presets")
 }

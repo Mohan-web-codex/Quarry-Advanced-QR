@@ -12,6 +12,9 @@ import { publicRouter } from "./routes/public.js";
 import { upiRouter } from "./routes/upi.js";
 import { healthRouter } from "./routes/health.js";
 import { errorHandler, notFound } from "./middleware/errors.js";
+import { foldersRouter } from "./routes/folders.js";
+import { presetsRouter } from "./routes/presets.js";
+import { resolveRouter } from "./routes/resolve.js";
 
 const allowedOrigins = new Set(config.corsOrigins);
 const corsOptions: cors.CorsOptions = {
@@ -19,7 +22,7 @@ const corsOptions: cors.CorsOptions = {
     if (!origin || allowedOrigins.has("*") || allowedOrigins.has(origin)) return callback(null, true);
     return callback(new Error("Origin is not allowed"));
   },
-  methods: ["GET", "POST", "PATCH", "PUT", "OPTIONS"],
+  methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-Quarry-Manage-Token", "X-Quarry-Owner-Token"],
   maxAge: 600
 };
@@ -43,8 +46,13 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "1mb", strict: true }));
 
 app.use("/health", healthRouter);
-app.use("/api/v1", apiLimiter);
+app.use("/api", apiLimiter);
 app.use("/api/v1/qrs", qrsRouter);
+app.use("/api/folders", foldersRouter);
+app.use("/api/presets", presetsRouter);
+app.use("/api/v1/folders", foldersRouter);
+app.use("/api/v1/presets", presetsRouter);
+app.use("/api/resolve", resolveRouter);
 app.use("/api/v1/uploads", uploadsRouter);
 app.use("/api/v1/upi", upiRouter);
 app.use("/q", publicLimiter, publicRouter);

@@ -5,6 +5,7 @@ import { config } from "../config.js";
 import { createDownloadPlan } from "../storage/storage.js";
 import { createViewToken, hashIp, verifyViewToken } from "./security.js";
 import { HttpError } from "../middleware/errors.js";
+import { resolveScheduledUrl } from "./routing.js";
 
 type QrCode = Prisma.QrCodeGetPayload<{
   select: {
@@ -13,6 +14,7 @@ type QrCode = Prisma.QrCodeGetPayload<{
     kind: true;
     title: true;
     payload: true;
+    routingRules: true;
     manageTokenHash: true;
     pinHash: true;
     expiresAt: true;
@@ -112,7 +114,7 @@ export async function buildViewerManifest(
   };
 
   if (qr.kind === "TEXT") return { ...base, text: payload.text };
-  if (qr.kind === "URL") return { ...base, url: payload.url };
+  if (qr.kind === "URL") return { ...base, url: resolveScheduledUrl(payload.url, qr.routingRules) };
   if (qr.kind === "UPI") return { ...base, upiPayload: payload.upiPayload };
   if (qr.kind === "BIO") {
     if (!qr.bioPage)

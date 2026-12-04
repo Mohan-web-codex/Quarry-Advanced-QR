@@ -9,27 +9,23 @@ import jsQR from "jsqr";
 import { PDFDocument, rgb } from "pdf-lib";
 import { authClient } from "./auth";
 import { buildVCard, buildWhatsAppLink, type VCardFields } from "./formats";
+import {
+  API_BASE,
+  apiRequest,
+  ctaLabelFor,
+  defaultStyleConfig,
+  type CtaTemplate,
+  type Folder,
+  type RoutingRules,
+  type StylePreset,
+  type StylePresetConfig,
+} from "./api";
+import { ScheduleRedirectsEditor } from "./components/ScheduleRedirectsEditor";
+import { MyQrsDashboard } from "./components/MyQrsDashboard";
 
-const API_BASE = (
-  import.meta.env.VITE_API_URL || "http://localhost:4000"
-).replace(/\/$/, "");
 const ACCEPTED_MEDIA = ".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt";
 
 type Mode = "URL" | "MEDIA" | "VCARD" | "WHATSAPP" | "BIO";
-type CtaTemplate =
-  | "NONE"
-  | "SCAN_ME"
-  | "OPEN_MENU"
-  | "OPEN_FORM"
-  | "PAY_HERE"
-  | "CUSTOM";
-const ctaLabels: Record<Exclude<CtaTemplate, "CUSTOM">, string> = {
-  NONE: "",
-  SCAN_ME: "Scan Me",
-  OPEN_MENU: "Open Menu",
-  OPEN_FORM: "Open Form",
-  PAY_HERE: "Pay Here",
-};
 type CreateResult = {
   id: string;
   slug: string;
@@ -108,20 +104,6 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
   );
 }
 
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message =
-      data?.error?.message || "The API did not accept this request.";
-    throw new Error(message);
-  }
-  return data as T;
-}
-
 function qrMatrix(value: string): Matrix {
   const qr = QRCode.create(value, { errorCorrectionLevel: "H" }) as unknown as {
     modules: Matrix;
@@ -129,8 +111,12 @@ function qrMatrix(value: string): Matrix {
   return qr.modules;
 }
 
-function ctaLabelFor(template: CtaTemplate, customLabel: string): string {
-  return template === "CUSTOM" ? customLabel.trim() : ctaLabels[template];
+function hexToPdfRgb(hex: string) {
+  const clean = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.slice(1) : "101010";
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  return rgb(r, g, b);
 }
 
 function escapeXml(value: string): string {
@@ -162,26 +148,28 @@ function drawFinder(
   x: number,
   y: number,
   origin = 0,
+  ink = "#101010",
+  paper = "#ffffff",
 ) {
   const left = origin + (quiet + x - 1) * cell;
   const top = origin + (quiet + y - 1) * cell;
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = paper;
   ctx.fillRect(left, top, cell * 8, cell * 8);
-  ctx.fillStyle = "#101010";
+  ctx.fillStyle = ink;
   ctx.fillRect(
     origin + (quiet + x) * cell,
     origin + (quiet + y) * cell,
     cell * 7,
     cell * 7,
   );
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = paper;
   ctx.fillRect(
     origin + (quiet + x + 1) * cell,
     origin + (quiet + y + 1) * cell,
     cell * 5,
     cell * 5,
   );
-  ctx.fillStyle = "#101010";
+  ctx.fillStyle = ink;
   ctx.fillRect(
     origin + (quiet + x + 2) * cell,
     origin + (quiet + y + 2) * cell,
@@ -200,6 +188,7 @@ function renderComposite(
   showGrid: boolean,
   ctaLabel = "",
   transparent = false,
+  styleConfig: StylePresetConfig = defaultStyleConfig,
 ) {
   const drawSize = 720;
   const frameOffset = ctaLabel ? 50 : 0;
@@ -215,7 +204,7 @@ function renderComposite(
   canvas.height = outputSize;
   ctx.clearRect(0, 0, outputSize, outputSize);
   if (!transparent) {
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = styleConfig.lightColor;
     ctx.fillRect(0, 0, outputSize, outputSize);
   }
 
@@ -244,20 +233,32 @@ function renderComposite(
     for (let col = 0; col < matrix.size; col += 1) {
       if (isFinderArea(row, col, matrix.size)) continue;
       if (matrix.data[row * matrix.size + col]) {
-        ctx.fillStyle = "#101010";
-        ctx.fillRect(
-          codeLeft + col * cell,
-          codeLeft + row * cell,
-          Math.ceil(cell),
-          Math.ceil(cell),
-        );
+        ctx.fillStyle = styleConfig.darkColor;
+        if (styleConfig.dotStyle === "dot") {
+          ctx.beginPath();
+          ctx.arc(
+            codeLeft + (col + 0.5) * cell,
+            codeLeft + (row + 0.5) * cell,
+            cell * 0.44,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+        } else {
+          ctx.fillRect(
+            codeLeft + col * cell,
+            codeLeft + row * cell,
+            Math.ceil(cell),
+            Math.ceil(cell),
+          );
+        }
       }
     }
   }
 
-  drawFinder(ctx, cell, quiet, 0, 0, frameOffset);
-  drawFinder(ctx, cell, quiet, matrix.size - 7, 0, frameOffset);
-  drawFinder(ctx, cell, quiet, 0, matrix.size - 7, frameOffset);
+  drawFinder(ctx, cell, quiet, 0, 0, frameOffset, styleConfig.darkColor, styleConfig.lightColor);
+  drawFinder(ctx, cell, quiet, matrix.size - 7, 0, frameOffset, styleConfig.darkColor, styleConfig.lightColor);
+  drawFinder(ctx, cell, quiet, 0, matrix.size - 7, frameOffset, styleConfig.darkColor, styleConfig.lightColor);
 
   if (showGrid) {
     ctx.save();
@@ -276,7 +277,7 @@ function renderComposite(
   }
 
   if (ctaLabel) {
-    ctx.fillStyle = "#191736";
+    ctx.fillStyle = styleConfig.darkColor;
     ctx.fillRect(
       0,
       frameOffset + drawSize,
@@ -331,46 +332,49 @@ function downloadBlob(blob: Blob, filename: string) {
 function StandardQr({
   value,
   ctaLabel = "",
+  styleConfig,
+  blendImage,
 }: {
   value: string;
   ctaLabel?: string;
+  styleConfig: StylePresetConfig;
+  blendImage: HTMLImageElement | null;
 }) {
   const [dataUrl, setDataUrl] = useState<string>();
   const [score, setScore] = useState<number>();
   useEffect(() => {
-    let active = true;
-    void QRCode.toDataURL(value, {
-      errorCorrectionLevel: "H",
-      margin: 4,
-      width: 720,
-      color: { dark: "#101010", light: "#ffffff" },
-    }).then((url) => {
-      if (!active) return;
-      setDataUrl(url);
-      const image = new Image();
-      image.onload = () => {
-        if (!active) return;
-        const canvas = document.createElement("canvas");
-        canvas.width = 720;
-        canvas.height = 720;
-        canvas.getContext("2d")?.drawImage(image, 0, 0, 720, 720);
-        setScore(scanScore(canvas, value));
-      };
-      image.src = url;
-    });
-    return () => {
-      active = false;
-    };
-  }, [value]);
+    const canvas = document.createElement("canvas");
+    renderComposite(
+      canvas,
+      value,
+      blendImage,
+      styleConfig.blend.opacity,
+      styleConfig.blend.scale,
+      { x: styleConfig.blend.offsetX, y: styleConfig.blend.offsetY },
+      false,
+      "",
+      false,
+      styleConfig,
+    );
+    setDataUrl(canvas.toDataURL("image/png"));
+    setScore(scanScore(canvas, value));
+  }, [value, styleConfig, blendImage]);
   return (
     <>
-      <div className="qr-frame">
+      <div className="qr-frame" style={{ backgroundColor: styleConfig.lightColor }}>
         {dataUrl ? (
           <img className="qr-standard" src={dataUrl} alt="Generated QR code" />
         ) : (
           <div className="qr-loading" aria-label="Generating QR code" />
         )}
-        {ctaLabel && <div className="qr-frame-label">{ctaLabel}</div>}
+        {ctaLabel && (
+          <div
+            className="qr-frame-label"
+            style={{ backgroundColor: styleConfig.darkColor }}
+          >
+            {ctaLabel}
+          </div>
+        )}
       </div>
       <div className="score-row">
         <span>Scanability</span>
@@ -389,14 +393,16 @@ function svgFinder(
   x: number,
   y: number,
   origin: number,
+  ink = "#101010",
+  paper = "#ffffff",
 ): string {
   const left = origin + (quiet + x - 1) * cell;
   const top = origin + (quiet + y - 1) * cell;
   return [
-    `<rect x="${left}" y="${top}" width="${cell * 8}" height="${cell * 8}" fill="#fff"/>`,
-    `<rect x="${origin + (quiet + x) * cell}" y="${origin + (quiet + y) * cell}" width="${cell * 7}" height="${cell * 7}" fill="#101010"/>`,
-    `<rect x="${origin + (quiet + x + 1) * cell}" y="${origin + (quiet + y + 1) * cell}" width="${cell * 5}" height="${cell * 5}" fill="#fff"/>`,
-    `<rect x="${origin + (quiet + x + 2) * cell}" y="${origin + (quiet + y + 2) * cell}" width="${cell * 3}" height="${cell * 3}" fill="#101010"/>`,
+    `<rect x="${left}" y="${top}" width="${cell * 8}" height="${cell * 8}" fill="${paper}"/>`,
+    `<rect x="${origin + (quiet + x) * cell}" y="${origin + (quiet + y) * cell}" width="${cell * 7}" height="${cell * 7}" fill="${ink}"/>`,
+    `<rect x="${origin + (quiet + x + 1) * cell}" y="${origin + (quiet + y + 1) * cell}" width="${cell * 5}" height="${cell * 5}" fill="${paper}"/>`,
+    `<rect x="${origin + (quiet + x + 2) * cell}" y="${origin + (quiet + y + 2) * cell}" width="${cell * 3}" height="${cell * 3}" fill="${ink}"/>`,
   ].join("");
 }
 
@@ -407,6 +413,7 @@ function buildSvg(
   scale: number,
   offset: Offset,
   ctaLabel: string,
+  styleConfig: StylePresetConfig = defaultStyleConfig,
 ): string {
   const drawSize = 720;
   const frameOffset = ctaLabel ? 50 : 0;
@@ -417,8 +424,8 @@ function buildSvg(
   const codeLeft = frameOffset + quiet * cell;
   const codeSize = matrix.size * cell;
   const parts = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${outputSize}" height="${outputSize}" viewBox="0 0 ${outputSize} ${outputSize}" shape-rendering="crispEdges">`,
-    `<rect width="100%" height="100%" fill="#fff"/>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${outputSize}" height="${outputSize}" viewBox="0 0 ${outputSize} ${outputSize}" shape-rendering="${styleConfig.dotStyle === "dot" ? "geometricPrecision" : "crispEdges"}">`,
+    `<rect width="100%" height="100%" fill="${styleConfig.lightColor}"/>`,
   ];
   if (image?.complete && image.naturalWidth > 0) {
     const cover =
@@ -438,18 +445,54 @@ function buildSvg(
         !isFinderArea(row, col, matrix.size) &&
         matrix.data[row * matrix.size + col]
       ) {
-        parts.push(
-          `<rect x="${codeLeft + col * cell}" y="${codeLeft + row * cell}" width="${cell + 0.1}" height="${cell + 0.1}" fill="#101010"/>`,
-        );
+        if (styleConfig.dotStyle === "dot") {
+          parts.push(
+            `<circle cx="${codeLeft + (col + 0.5) * cell}" cy="${codeLeft + (row + 0.5) * cell}" r="${cell * 0.44}" fill="${styleConfig.darkColor}"/>`,
+          );
+        } else {
+          parts.push(
+            `<rect x="${codeLeft + col * cell}" y="${codeLeft + row * cell}" width="${cell + 0.1}" height="${cell + 0.1}" fill="${styleConfig.darkColor}"/>`,
+          );
+        }
       }
     }
   }
-  parts.push(svgFinder(cell, quiet, 0, 0, frameOffset));
-  parts.push(svgFinder(cell, quiet, matrix.size - 7, 0, frameOffset));
-  parts.push(svgFinder(cell, quiet, 0, matrix.size - 7, frameOffset));
+  parts.push(
+    svgFinder(
+      cell,
+      quiet,
+      0,
+      0,
+      frameOffset,
+      styleConfig.darkColor,
+      styleConfig.lightColor,
+    ),
+  );
+  parts.push(
+    svgFinder(
+      cell,
+      quiet,
+      matrix.size - 7,
+      0,
+      frameOffset,
+      styleConfig.darkColor,
+      styleConfig.lightColor,
+    ),
+  );
+  parts.push(
+    svgFinder(
+      cell,
+      quiet,
+      0,
+      matrix.size - 7,
+      frameOffset,
+      styleConfig.darkColor,
+      styleConfig.lightColor,
+    ),
+  );
   if (ctaLabel)
     parts.push(
-      `<rect x="0" y="${frameOffset + drawSize}" width="${outputSize}" height="${outputSize - frameOffset - drawSize}" fill="#191736"/><text x="${outputSize / 2}" y="${frameOffset + drawSize + 32}" fill="#fff" font-family="Arial, sans-serif" font-size="22" font-weight="700" text-anchor="middle">${escapeXml(ctaLabel)}</text>`,
+      `<rect x="0" y="${frameOffset + drawSize}" width="${outputSize}" height="${outputSize - frameOffset - drawSize}" fill="${styleConfig.darkColor}"/><text x="${outputSize / 2}" y="${frameOffset + drawSize + 32}" fill="#fff" font-family="Arial, sans-serif" font-size="22" font-weight="700" text-anchor="middle">${escapeXml(ctaLabel)}</text>`,
     );
   parts.push("</svg>");
   return parts.join("");
@@ -462,6 +505,7 @@ async function buildPdf(
   scale: number,
   offset: Offset,
   ctaLabel: string,
+  styleConfig: StylePresetConfig = defaultStyleConfig,
 ): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   const page = pdf.addPage([612, 792]);
@@ -475,9 +519,9 @@ async function buildPdf(
   const codeLeft = left + quiet * cell;
   const codeTop = top;
   const codeSize = matrix.size * cell;
-  const white = rgb(1, 1, 1);
-  const black = rgb(0.063, 0.063, 0.063);
-  page.drawRectangle({ x: 0, y: 0, width: 612, height: 792, color: white });
+  const paper = hexToPdfRgb(styleConfig.lightColor);
+  const ink = hexToPdfRgb(styleConfig.darkColor);
+  page.drawRectangle({ x: 0, y: 0, width: 612, height: 792, color: paper });
   if (image?.complete && image.naturalWidth > 0) {
     const cover =
       Math.max(codeSize / image.naturalWidth, codeSize / image.naturalHeight) *
@@ -496,20 +540,30 @@ async function buildPdf(
     y: number,
     width: number,
     height: number,
-    color = black,
+    color = ink,
   ) => page.drawRectangle({ x, y: 792 - y - height, width, height, color });
   for (let row = 0; row < matrix.size; row += 1) {
     for (let col = 0; col < matrix.size; col += 1) {
       if (
         !isFinderArea(row, col, matrix.size) &&
         matrix.data[row * matrix.size + col]
-      )
-        rect(
-          codeLeft + col * cell,
-          codeTop + row * cell,
-          cell + 0.1,
-          cell + 0.1,
-        );
+      ) {
+        if (styleConfig.dotStyle === "dot") {
+          page.drawCircle({
+            x: codeLeft + (col + 0.5) * cell,
+            y: 792 - (codeTop + (row + 0.5) * cell),
+            size: cell * 0.44,
+            color: ink,
+          });
+        } else {
+          rect(
+            codeLeft + col * cell,
+            codeTop + row * cell,
+            cell + 0.1,
+            cell + 0.1,
+          );
+        }
+      }
     }
   }
   const pdfFinder = (x: number, y: number) => {
@@ -518,7 +572,7 @@ async function buildPdf(
       codeTop + (quiet + y - 1) * cell,
       cell * 8,
       cell * 8,
-      white,
+      paper,
     );
     rect(
       left + (quiet + x) * cell,
@@ -531,7 +585,7 @@ async function buildPdf(
       codeTop + (quiet + y + 1) * cell,
       cell * 5,
       cell * 5,
-      white,
+      paper,
     );
     rect(
       left + (quiet + x + 2) * cell,
@@ -549,13 +603,13 @@ async function buildPdf(
       y: 792 - codeTop - drawSize - labelHeight,
       width: drawSize,
       height: labelHeight,
-      color: rgb(0.098, 0.09, 0.212),
+      color: ink,
     });
     page.drawText(ctaLabel, {
       x: left + drawSize / 2 - ctaLabel.length * 5,
       y: 792 - codeTop - drawSize - 28,
       size: 20,
-      color: white,
+      color: rgb(1, 1, 1),
     });
   }
   return pdf.save();
@@ -756,17 +810,27 @@ function ImageEditor({
   value,
   onClose,
   ctaLabel = "",
+  styleConfig,
+  onBlendChange,
+  image,
+  photoName,
+  onImageChange,
 }: {
   value: string;
   onClose: () => void;
   ctaLabel?: string;
+  styleConfig: StylePresetConfig;
+  onBlendChange: (patch: Partial<StylePresetConfig["blend"]>) => void;
+  image: HTMLImageElement | null;
+  photoName: string;
+  onImageChange: (nextImage: HTMLImageElement | null, nextName: string) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [image, setImage] = useState<HTMLImageElement | null>(null);
-  const [photoName, setPhotoName] = useState("No image selected");
-  const [opacity, setOpacity] = useState(0.22);
-  const [scale, setScale] = useState(1);
-  const [offset, setOffset] = useState<Offset>({ x: 0, y: 0 });
+  const { opacity, scale, offsetX, offsetY } = styleConfig.blend;
+  const offset = useMemo(
+    () => ({ x: offsetX, y: offsetY }),
+    [offsetX, offsetY],
+  );
   const [dragStart, setDragStart] = useState<{
     x: number;
     y: number;
@@ -787,9 +851,11 @@ function ImageEditor({
       offset,
       true,
       ctaLabel,
+      false,
+      styleConfig,
     );
     setScore(scanScore(canvas, value));
-  }, [value, image, opacity, scale, offset, ctaLabel]);
+  }, [value, image, opacity, scale, offset, ctaLabel, styleConfig]);
 
   function chooseImage(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -797,11 +863,10 @@ function ImageEditor({
     const reader = new FileReader();
     reader.onload = () => {
       const next = new Image();
-      next.onload = () => setImage(next);
+      next.onload = () => onImageChange(next, file.name);
       next.src = String(reader.result);
     };
     reader.readAsDataURL(file);
-    setPhotoName(file.name);
   }
 
   function pointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
@@ -811,9 +876,13 @@ function ImageEditor({
 
   function pointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
     if (!dragStart) return;
-    setOffset({
-      x: dragStart.offset.x + event.clientX - dragStart.x,
-      y: dragStart.offset.y + event.clientY - dragStart.y,
+    onBlendChange({
+      offsetX: Math.round(
+        Math.max(-720, Math.min(720, dragStart.offset.x + event.clientX - dragStart.x)),
+      ),
+      offsetY: Math.round(
+        Math.max(-720, Math.min(720, dragStart.offset.y + event.clientY - dragStart.y)),
+      ),
     });
   }
 
@@ -829,6 +898,7 @@ function ImageEditor({
       false,
       ctaLabel,
       transparent,
+      styleConfig,
     );
     canvas.toBlob(
       (blob) =>
@@ -848,9 +918,12 @@ function ImageEditor({
     if (exportFormat === "TRANSPARENT_PNG") exportPng(true);
     if (exportFormat === "SVG")
       downloadBlob(
-        new Blob([buildSvg(value, image, opacity, scale, offset, ctaLabel)], {
-          type: "image/svg+xml",
-        }),
+        new Blob(
+          [buildSvg(value, image, opacity, scale, offset, ctaLabel, styleConfig)],
+          {
+            type: "image/svg+xml",
+          },
+        ),
         "quarry-custom-qr.svg",
       );
     if (exportFormat === "PDF")
@@ -864,6 +937,7 @@ function ImageEditor({
               scale,
               offset,
               ctaLabel,
+              styleConfig,
             )) as BlobPart,
           ],
           { type: "application/pdf" },
@@ -923,7 +997,9 @@ function ImageEditor({
             max="0.45"
             step="0.01"
             value={opacity}
-            onChange={(event) => setOpacity(Number(event.target.value))}
+            onChange={(event) =>
+              onBlendChange({ opacity: Number(event.target.value) })
+            }
           />
         </label>
         <label>
@@ -934,7 +1010,9 @@ function ImageEditor({
             max="2.4"
             step="0.05"
             value={scale}
-            onChange={(event) => setScale(Number(event.target.value))}
+            onChange={(event) =>
+              onBlendChange({ scale: Number(event.target.value) })
+            }
           />
         </label>
       </div>
@@ -968,9 +1046,7 @@ function ImageEditor({
         <button
           className="text-button"
           onClick={() => {
-            setOpacity(0.08);
-            setScale(1);
-            setOffset({ x: 0, y: 0 });
+            onBlendChange({ opacity: 0.08, scale: 1, offsetX: 0, offsetY: 0 });
           }}
         >
           Auto-fix contrast <Icon name="arrow" size={14} />
@@ -1255,8 +1331,13 @@ function Brand({ compact = false }: { compact?: boolean }) {
 }
 
 function Studio() {
+  const [activeView, setActiveView] = useState<"studio" | "dashboard">("studio");
   const [mode, setMode] = useState<Mode>("URL");
   const [url, setUrl] = useState("");
+  const [routingRules, setRoutingRules] = useState<RoutingRules | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [selectedFolderId, setSelectedFolderId] = useState<string>("");
   const [title, setTitle] = useState("");
   const [customSlug, setCustomSlug] = useState("");
   const [slugFeedback, setSlugFeedback] = useState<{
@@ -1291,10 +1372,29 @@ function Studio() {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
-  const [ctaTemplate, setCtaTemplate] = useState<CtaTemplate>("NONE");
-  const [customCtaLabel, setCustomCtaLabel] = useState("");
+  const [styleConfig, setStyleConfig] =
+    useState<StylePresetConfig>(defaultStyleConfig);
+  const [blendImage, setBlendImage] = useState<HTMLImageElement | null>(null);
+  const [blendPhotoName, setBlendPhotoName] = useState("No image selected");
+  const [presets, setPresets] = useState<StylePreset[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("");
+  const [presetNameInput, setPresetNameInput] = useState("");
+  const [presetBusy, setPresetBusy] = useState(false);
+  const [presetNotice, setPresetNotice] = useState<{
+    tone: "good" | "bad";
+    text: string;
+  }>();
   const [authOpen, setAuthOpen] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser>();
+
+  useEffect(() => {
+    void apiRequest<StylePreset[]>("/api/presets")
+      .then(setPresets)
+      .catch(() => undefined);
+    void apiRequest<Folder[]>("/api/folders")
+      .then(setFolders)
+      .catch(() => undefined);
+  }, [activeView]);
 
   useEffect(() => {
     if (!authClient) return;
@@ -1381,7 +1481,10 @@ function Studio() {
       mode === "WHATSAPP" ||
       !customSlug ||
       slugFeedback?.tone === "good");
-  const ctaLabel = ctaLabelFor(ctaTemplate, customCtaLabel);
+  const ctaLabel = ctaLabelFor(
+    styleConfig.frameStyle,
+    styleConfig.customCtaLabel,
+  );
   const resultLabel = useMemo(() => {
     if (result?.kind === "MEDIA") return "Media QR";
     if (result?.kind === "VCARD") return "vCard QR";
@@ -1389,6 +1492,111 @@ function Studio() {
     if (result?.kind === "BIO") return "Multi-Link QR";
     return "URL QR";
   }, [result]);
+
+  function applyPreset(presetId: string) {
+    setSelectedPresetId(presetId);
+    setPresetNotice(undefined);
+    if (!presetId) {
+      setStyleConfig(defaultStyleConfig);
+      return;
+    }
+    const preset = presets.find((item) => item.id === presetId);
+    if (!preset) return;
+    setStyleConfig({
+      ...defaultStyleConfig,
+      ...preset.config,
+      blend: {
+        ...defaultStyleConfig.blend,
+        ...(preset.config.blend || {}),
+      },
+    });
+    setPresetNotice({ tone: "good", text: `Applied "${preset.name}".` });
+  }
+
+  async function saveCurrentPreset() {
+    const trimmed = presetNameInput.trim();
+    if (!trimmed) {
+      setPresetNotice({ tone: "bad", text: "Enter a preset name first." });
+      return;
+    }
+    setPresetBusy(true);
+    setPresetNotice(undefined);
+    try {
+      const created = await apiRequest<StylePreset>("/api/presets", {
+        method: "POST",
+        body: JSON.stringify({
+          name: trimmed,
+          config: styleConfig,
+        }),
+      });
+      setPresets((current) => [...current, created]);
+      setSelectedPresetId(created.id);
+      setPresetNameInput("");
+      setPresetNotice({ tone: "good", text: `Saved preset "${created.name}".` });
+    } catch (cause) {
+      setPresetNotice({
+        tone: "bad",
+        text: cause instanceof Error ? cause.message : "Could not save preset.",
+      });
+    } finally {
+      setPresetBusy(false);
+    }
+  }
+
+  async function deleteSelectedPreset() {
+    if (!selectedPresetId) return;
+    setPresetBusy(true);
+    setPresetNotice(undefined);
+    try {
+      await apiRequest(`/api/presets/${encodeURIComponent(selectedPresetId)}`, {
+        method: "DELETE",
+      });
+      setPresets((current) =>
+        current.filter((item) => item.id !== selectedPresetId),
+      );
+      setSelectedPresetId("");
+      setPresetNotice({ tone: "good", text: "Preset deleted." });
+    } catch (cause) {
+      setPresetNotice({
+        tone: "bad",
+        text:
+          cause instanceof Error ? cause.message : "Could not delete preset.",
+      });
+    } finally {
+      setPresetBusy(false);
+    }
+  }
+
+  async function saveCreatedSchedule() {
+    if (!result || result.kind !== "URL") return;
+    setSavingSchedule(true);
+    setError(undefined);
+    try {
+      const normalized =
+        routingRules && routingRules.rules.length > 0
+          ? {
+              timezone: routingRules.timezone,
+              rules: routingRules.rules.map((rule) => ({
+                ...rule,
+                targetUrl: rule.targetUrl.trim(),
+              })),
+            }
+          : null;
+      await apiRequest(`/api/v1/qrs/${encodeURIComponent(result.id)}/routing-rules`, {
+        method: "PATCH",
+        body: JSON.stringify({ routingRules: normalized }),
+      });
+      setMessage("Updated scheduled redirects for this QR.");
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not save scheduled redirects.",
+      );
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
 
   function updateBioLink(id: string, field: "label" | "url", value: string) {
     setBioLinks((current) =>
@@ -1454,8 +1662,34 @@ function Studio() {
         kind: mode,
         title: title.trim() || undefined,
         customSlug: customSlug.trim() || undefined,
+        folderId: selectedFolderId || undefined,
       };
-      if (mode === "URL") body = { ...body, url: url.trim() };
+      if (mode === "URL") {
+        if (routingRules && routingRules.rules.length > 0) {
+          for (let i = 0; i < routingRules.rules.length; i += 1) {
+            const rule = routingRules.rules[i];
+            if (!/^https?:\/\//i.test(rule.targetUrl.trim())) {
+              throw new Error(
+                `Schedule window ${i + 1}: enter a valid http(s) target URL.`,
+              );
+            }
+          }
+        }
+        body = {
+          ...body,
+          url: url.trim(),
+          routingRules:
+            routingRules && routingRules.rules.length > 0
+              ? {
+                  timezone: routingRules.timezone,
+                  rules: routingRules.rules.map((rule) => ({
+                    ...rule,
+                    targetUrl: rule.targetUrl.trim(),
+                  })),
+                }
+              : undefined,
+        };
+      }
       if (mode === "BIO") {
         body = {
           ...body,
@@ -1520,19 +1754,21 @@ function Studio() {
       <aside className="side-rail">
         <Brand />
         <nav className="side-nav" aria-label="Primary">
-          <button className="nav-item active">
+          <button
+            type="button"
+            className={`nav-item ${activeView === "studio" ? "active" : ""}`}
+            onClick={() => setActiveView("studio")}
+          >
             <Icon name="plus" />
             <span>Create QR</span>
           </button>
-          <button className="nav-item">
+          <button
+            type="button"
+            className={`nav-item ${activeView === "dashboard" ? "active" : ""}`}
+            onClick={() => setActiveView("dashboard")}
+          >
             <Icon name="grid" />
-            <span>My codes</span>
-            <small>coming soon</small>
-          </button>
-          <button className="nav-item">
-            <Icon name="scan" />
-            <span>Verify</span>
-            <small>coming soon</small>
+            <span>My QRs &amp; Folders</span>
           </button>
         </nav>
         <div className="rail-note">
@@ -1551,7 +1787,25 @@ function Studio() {
           <div className="breadcrumbs">
             <span>Workspace</span>
             <Icon name="chevron" size={14} />
-            <strong>New QR</strong>
+            <strong>
+              {activeView === "studio" ? "New QR" : "My QRs & Folders"}
+            </strong>
+          </div>
+          <div className="mobile-view-switch" role="navigation" aria-label="Mobile views">
+            <button
+              type="button"
+              className={`mobile-view-tab ${activeView === "studio" ? "active" : ""}`}
+              onClick={() => setActiveView("studio")}
+            >
+              Create QR
+            </button>
+            <button
+              type="button"
+              className={`mobile-view-tab ${activeView === "dashboard" ? "active" : ""}`}
+              onClick={() => setActiveView("dashboard")}
+            >
+              My QRs
+            </button>
           </div>
           <div className="topbar-actions">
             <span className="secure-label">
@@ -1583,7 +1837,11 @@ function Studio() {
           </div>
         </header>
         <div className="workspace-content">
-          <div className="workspace-heading">
+          {activeView === "dashboard" ? (
+            <MyQrsDashboard onCreateQr={() => setActiveView("studio")} />
+          ) : (
+            <>
+              <div className="workspace-heading">
             <div>
               <h1>Create a code that travels well.</h1>
               <p>
@@ -1645,19 +1903,33 @@ function Studio() {
                 </button>
               </div>
               {mode === "URL" ? (
-                <label className="field">
-                  <span>Destination URL</span>
-                  <input
-                    value={url}
-                    onChange={(event) => setUrl(event.target.value)}
-                    placeholder="https://example.com/your-page"
-                    type="url"
-                    autoComplete="url"
+                <div className="source-fields">
+                  <label className="field">
+                    <span>Destination URL</span>
+                    <input
+                      value={url}
+                      onChange={(event) => setUrl(event.target.value)}
+                      placeholder="https://example.com/your-page"
+                      type="url"
+                      autoComplete="url"
+                    />
+                    <small>
+                      Quarry creates a clean redirect URL you can update later.
+                    </small>
+                  </label>
+                  <ScheduleRedirectsEditor
+                    value={routingRules}
+                    onChange={setRoutingRules}
+                    defaultUrl={url.trim() || undefined}
+                    onSave={
+                      result?.kind === "URL"
+                        ? () => void saveCreatedSchedule()
+                        : undefined
+                    }
+                    saving={savingSchedule}
+                    saveLabel="Update schedule"
                   />
-                  <small>
-                    Quarry creates a clean redirect URL you can update later.
-                  </small>
-                </label>
+                </div>
               ) : mode === "MEDIA" ? (
                 <label className="drop-zone">
                   <input
@@ -1995,27 +2267,48 @@ function Studio() {
                 />
               </label>
               {mode !== "VCARD" && mode !== "WHATSAPP" && (
-                <label className="field slug-field">
-                  <span>
-                    Custom branded slug <em>optional</em>
-                  </span>
-                  <div className="slug-input">
-                    <span>quarry.app/q/</span>
-                    <input
-                      value={customSlug}
+                <>
+                  <label className="field slug-field">
+                    <span>
+                      Custom branded slug <em>optional</em>
+                    </span>
+                    <div className="slug-input">
+                      <span>quarry.app/q/</span>
+                      <input
+                        value={customSlug}
+                        onChange={(event) =>
+                          setCustomSlug(event.target.value.toLowerCase())
+                        }
+                        placeholder="your-brand"
+                        maxLength={40}
+                      />
+                    </div>
+                    {slugFeedback && (
+                      <small className={`slug-feedback ${slugFeedback.tone}`}>
+                        {slugFeedback.text}
+                      </small>
+                    )}
+                  </label>
+                  <label className="field">
+                    <span>
+                      Campaign folder <em>optional</em>
+                    </span>
+                    <select
+                      value={selectedFolderId}
                       onChange={(event) =>
-                        setCustomSlug(event.target.value.toLowerCase())
+                        setSelectedFolderId(event.target.value)
                       }
-                      placeholder="your-brand"
-                      maxLength={40}
-                    />
-                  </div>
-                  {slugFeedback && (
-                    <small className={`slug-feedback ${slugFeedback.tone}`}>
-                      {slugFeedback.text}
-                    </small>
-                  )}
-                </label>
+                      aria-label="Campaign folder"
+                    >
+                      <option value="">Uncategorized</option>
+                      {folders.map((folder) => (
+                        <option key={folder.id} value={folder.id}>
+                          {folder.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
               )}
               <div className="composer-footer">
                 <div className="privacy-inline">
@@ -2084,10 +2377,17 @@ function Studio() {
                     </div>
                   </div>
                   <CtaSelector
-                    template={ctaTemplate}
-                    customLabel={customCtaLabel}
-                    onTemplateChange={setCtaTemplate}
-                    onCustomLabelChange={setCustomCtaLabel}
+                    template={styleConfig.frameStyle}
+                    customLabel={styleConfig.customCtaLabel}
+                    onTemplateChange={(frameStyle) =>
+                      setStyleConfig((current) => ({ ...current, frameStyle }))
+                    }
+                    onCustomLabelChange={(customCtaLabel) =>
+                      setStyleConfig((current) => ({
+                        ...current,
+                        customCtaLabel,
+                      }))
+                    }
                   />
                   <button
                     className="design-tool"
@@ -2123,6 +2423,19 @@ function Studio() {
                       value={result.qrCodeText}
                       onClose={() => setEditorOpen(false)}
                       ctaLabel={ctaLabel}
+                      styleConfig={styleConfig}
+                      onBlendChange={(patch) =>
+                        setStyleConfig((current) => ({
+                          ...current,
+                          blend: { ...current.blend, ...patch },
+                        }))
+                      }
+                      image={blendImage}
+                      photoName={blendPhotoName}
+                      onImageChange={(nextImage, nextName) => {
+                        setBlendImage(nextImage);
+                        setBlendPhotoName(nextName);
+                      }}
                     />
                   )}
                 </>
@@ -2180,7 +2493,12 @@ function Studio() {
               </div>
               <div className="preview-card">
                 {result ? (
-                  <StandardQr value={result.qrCodeText} ctaLabel={ctaLabel} />
+                  <StandardQr
+                    value={result.qrCodeText}
+                    ctaLabel={ctaLabel}
+                    styleConfig={styleConfig}
+                    blendImage={blendImage}
+                  />
                 ) : (
                   <div className="preview-placeholder">
                     <div className="placeholder-grid">
@@ -2191,6 +2509,115 @@ function Studio() {
                     </div>
                     <p>Your QR appears here after creation.</p>
                   </div>
+                )}
+              </div>
+              <div className="preset-box">
+                <div className="preset-box-head">
+                  <span className="label">Style Presets</span>
+                  {selectedPresetId && (
+                    <button
+                      type="button"
+                      className="preset-delete-btn"
+                      onClick={() => void deleteSelectedPreset()}
+                      disabled={presetBusy}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+                <select
+                  className="preset-select"
+                  value={selectedPresetId}
+                  onChange={(event) => applyPreset(event.target.value)}
+                  aria-label="Style Presets"
+                >
+                  <option value="">Default Quarry</option>
+                  {presets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </select>
+                <div className="preset-style-row">
+                  <label className="preset-color-field">
+                    <span>Ink</span>
+                    <input
+                      type="color"
+                      value={styleConfig.darkColor}
+                      onChange={(event) =>
+                        setStyleConfig((current) => ({
+                          ...current,
+                          darkColor: event.target.value,
+                        }))
+                      }
+                      aria-label="QR ink color"
+                    />
+                  </label>
+                  <label className="preset-color-field">
+                    <span>Paper</span>
+                    <input
+                      type="color"
+                      value={styleConfig.lightColor}
+                      onChange={(event) =>
+                        setStyleConfig((current) => ({
+                          ...current,
+                          lightColor: event.target.value,
+                        }))
+                      }
+                      aria-label="QR background color"
+                    />
+                  </label>
+                  <div className="preset-dot-toggle" role="group" aria-label="Dot style">
+                    <button
+                      type="button"
+                      className={styleConfig.dotStyle === "square" ? "active" : ""}
+                      onClick={() =>
+                        setStyleConfig((current) => ({
+                          ...current,
+                          dotStyle: "square",
+                        }))
+                      }
+                    >
+                      Square
+                    </button>
+                    <button
+                      type="button"
+                      className={styleConfig.dotStyle === "dot" ? "active" : ""}
+                      onClick={() =>
+                        setStyleConfig((current) => ({
+                          ...current,
+                          dotStyle: "dot",
+                        }))
+                      }
+                    >
+                      Dots
+                    </button>
+                  </div>
+                </div>
+                <div className="preset-save-row">
+                  <input
+                    value={presetNameInput}
+                    onChange={(event) => setPresetNameInput(event.target.value)}
+                    placeholder="New preset name…"
+                    maxLength={80}
+                    aria-label="New preset name"
+                  />
+                  <button
+                    type="button"
+                    className="preset-save-btn"
+                    onClick={() => void saveCurrentPreset()}
+                    disabled={presetBusy}
+                  >
+                    Save
+                  </button>
+                </div>
+                {presetNotice && (
+                  <p
+                    className={`preset-notice ${presetNotice.tone === "bad" ? "bad" : "good"}`}
+                    role="status"
+                  >
+                    {presetNotice.text}
+                  </p>
                 )}
               </div>
               {result && (
@@ -2249,6 +2676,8 @@ function Studio() {
               )}
             </aside>
           </div>
+          </>
+          )}
         </div>
         {authOpen && (
           <AuthPanel

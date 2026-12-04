@@ -1,5 +1,5 @@
 import { Router } from "express";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { createViewToken, hashSecret, randomToken } from "../lib/security.js";
 import { buildUpiPayload, parseUpiPayload } from "../lib/upi.js";
@@ -18,6 +18,8 @@ import { requireManager } from "../middleware/auth.js";
 import { HttpError } from "../middleware/errors.js";
 import type { CreateQrInput } from "../lib/validation.js";
 import { customSlugStatus, normalizeCustomSlug } from "../lib/slugs.js";
+import { optionalOwnerId, requireOwner } from "../middleware/owner.js";
+import { routingRulesSchema } from "../lib/routing.js";
 
 export const qrsRouter = Router();
 
@@ -116,8 +118,38 @@ qrsRouter.get("/check-slug", async (req, res) => {
   res.json({ slug, available: !existing, reason: existing ? "taken" : null });
 });
 
+qrsRouter.get("/", requireOwner, async (req, res) => {
+  const folderParam = typeof req.query.folderId === "string" ? req.query.folderId.trim() : "";
+  const folderFilter =
+    folderParam === "uncategorized"
+      ? { folderId: null }
+      : folderParam
+        ? { folderId: folderParam }
+        : {};
+  const qrs = await prisma.qrCode.findMany({
+    where: { userId: req.owner!.userId, ...folderFilter },
+    orderBy: { createdAt: "desc" },
+    include: { folder: true },
+  });
+  res.json(qrs.map((qr) => {
+    const parsedPayload = qr.kind === "URL" ? (JSON.parse(qr.payload) as { url?: string }) : null;
+    return {
+      ...baseResponse(qr),
+      scanCount: qr.scanCount,
+      maxScans: qr.maxScans,
+      expiresAt: qr.expiresAt,
+      disabled: Boolean(qr.disabledAt),
+      defaultUrl: parsedPayload?.url ?? null,
+      folderId: qr.folderId,
+      folder: qr.folder ? { id: qr.folder.id, name: qr.folder.name, color: qr.folder.color } : null,
+      routingRules: qr.routingRules,
+    };
+  }));
+});
+
 qrsRouter.post("/", async (req, res) => {
   const input = createQrSchema.parse(req.body);
+  const ownerId = optionalOwnerId(req);
   if (input.kind === "UPI" && (input.expiresAt || input.maxScans)) {
     throw new HttpError(
       400,
@@ -134,6 +166,17 @@ qrsRouter.post("/", async (req, res) => {
   }
 
   const slug = await uniqueSlug(input.customSlug);
+  const requestedFolderId = "folderId" in input ? input.folderId : undefined;
+  if (requestedFolderId) {
+    if (!ownerId) {
+      throw new HttpError(401, "An owner token is required to assign a folder", "OWNER_TOKEN_REQUIRED");
+    }
+    const folder = await prisma.folder.findFirst({
+      where: { id: requestedFolderId, userId: ownerId },
+      select: { id: true },
+    });
+    if (!folder) throw new HttpError(404, "Folder not found", "FOLDER_NOT_FOUND");
+  }
   const manageToken = randomToken(32);
   const manageTokenHash = await hashSecret(manageToken);
   const pinHash =
@@ -147,6 +190,9 @@ qrsRouter.post("/", async (req, res) => {
         kind: input.kind,
         title: input.title ?? null,
         payload,
+        userId: ownerId,
+        folderId: requestedFolderId ?? null,
+        routingRules: input.kind === "URL" && input.routingRules ? input.routingRules : Prisma.JsonNull,
         manageTokenHash,
         pinHash,
         expiresAt: input.expiresAt ?? null,
@@ -219,7 +265,7 @@ qrsRouter.post("/", async (req, res) => {
 qrsRouter.get("/:id", requireManager, async (req, res) => {
   const qr = await prisma.qrCode.findUnique({
     where: { id: String(req.params.id) },
-    include: { bioPage: true },
+    include: { bioPage: true, folder: true },
   });
   if (!qr) throw new HttpError(404, "QR code not found", "QR_NOT_FOUND");
   const asset = await prisma.asset.findUnique({ where: { qrId: qr.id } });
@@ -252,7 +298,21 @@ qrsRouter.get("/:id", requireManager, async (req, res) => {
           links: qr.bioPage.links,
         }
       : null,
+    folder: qr.folder ? { id: qr.folder.id, name: qr.folder.name, color: qr.folder.color } : null,
+    routingRules: qr.routingRules,
   });
+});
+
+qrsRouter.patch("/:id/routing-rules", requireOwner, async (req, res) => {
+  const routingRules = routingRulesSchema.nullable().parse(req.body.routingRules ?? null);
+  const existing = await prisma.qrCode.findFirst({ where: { id: String(req.params.id), userId: req.owner!.userId }, select: { id: true, kind: true } });
+  if (!existing) throw new HttpError(404, "QR code not found", "QR_NOT_FOUND");
+  if (existing.kind !== "URL") throw new HttpError(400, "Scheduled redirects are only available for URL QRs", "SCHEDULE_URL_ONLY");
+  const updated = await prisma.qrCode.update({
+    where: { id: existing.id },
+    data: { routingRules: routingRules === null ? Prisma.JsonNull : routingRules },
+  });
+  res.json({ id: updated.id, routingRules: updated.routingRules });
 });
 
 qrsRouter.patch("/:id", requireManager, async (req, res) => {
@@ -318,6 +378,23 @@ qrsRouter.patch("/:id", requireManager, async (req, res) => {
       "Only media QRs can swap an upload",
       "MEDIA_UPLOAD_MISMATCH",
     );
+  if (input.routingRules !== undefined && existing.kind !== "URL")
+    throw new HttpError(
+      400,
+      "Scheduled redirects are only available for URL QRs",
+      "SCHEDULE_URL_ONLY",
+    );
+  if (input.folderId !== undefined && input.folderId !== null) {
+    const ownerId = existing.userId ?? optionalOwnerId(req);
+    if (!ownerId) {
+      throw new HttpError(401, "An owner token is required to assign a folder", "OWNER_TOKEN_REQUIRED");
+    }
+    const folder = await prisma.folder.findFirst({
+      where: { id: input.folderId, userId: ownerId },
+      select: { id: true },
+    });
+    if (!folder) throw new HttpError(404, "Folder not found", "FOLDER_NOT_FOUND");
+  }
 
   const updated = await prisma.$transaction(
     async (tx: Prisma.TransactionClient) => {
@@ -371,6 +448,13 @@ qrsRouter.patch("/:id", requireManager, async (req, res) => {
           slug: nextSlug,
           title: input.title,
           payload: nextPayload,
+          folderId: input.folderId === undefined ? undefined : input.folderId,
+          routingRules:
+            input.routingRules === undefined
+              ? undefined
+              : input.routingRules === null
+                ? Prisma.JsonNull
+                : input.routingRules,
           expiresAt: input.expiresAt,
           maxScans: input.maxScans,
           pinHash,

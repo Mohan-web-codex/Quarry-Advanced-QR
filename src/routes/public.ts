@@ -6,6 +6,7 @@ import { verifySecret, bearerToken } from "../lib/security.js";
 import { unlockSchema } from "../lib/validation.js";
 import { config } from "../config.js";
 import { readLocalObject } from "../storage/storage.js";
+import { resolveScheduledUrl } from "../lib/routing.js";
 
 export const publicRouter = Router();
 
@@ -26,7 +27,7 @@ publicRouter.get("/:slug", async (req, res) => {
   await consumeScan(qr, req);
   if (qr.kind === "URL" && req.query.format !== "json" && req.accepts(["html", "json"]) !== "json") {
     const { url } = JSON.parse(qr.payload) as { url: string };
-    res.redirect(302, url);
+    res.redirect(302, resolveScheduledUrl(url, qr.routingRules));
     return;
   }
   res.json(await buildViewerManifest(qr, viewTokenFrom(req)));

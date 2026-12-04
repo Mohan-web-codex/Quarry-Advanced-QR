@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { upiPayloadSchema } from "./upi.js";
+import { routingRulesSchema } from "./routing.js";
 
 const safeTitle = z.string().trim().min(1).max(120).optional();
+const folderId = z.string().trim().min(1).max(64).optional();
 const expiry = z.coerce
   .date()
   .refine(
@@ -46,6 +48,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
     kind: z.literal("TEXT"),
     title: safeTitle,
     customSlug,
+    folderId,
     text: z.string().min(1).max(200_000),
     expiresAt: expiry,
     maxScans: z.number().int().positive().max(10_000_000).optional(),
@@ -58,6 +61,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
     kind: z.literal("URL"),
     title: safeTitle,
     customSlug,
+    folderId,
     url: z
       .string()
       .url()
@@ -65,6 +69,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
         (value) => ["http:", "https:"].includes(new URL(value).protocol),
         "Only http(s) URLs are allowed",
       ),
+    routingRules: routingRulesSchema.optional(),
     expiresAt: expiry,
     maxScans: z.number().int().positive().max(10_000_000).optional(),
     pin: z
@@ -76,6 +81,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
     kind: z.literal("MEDIA"),
     title: safeTitle,
     customSlug,
+    folderId,
     uploadId: z.string().min(16).max(64),
     expiresAt: expiry,
     maxScans: z.number().int().positive().max(10_000_000).optional(),
@@ -96,6 +102,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
     kind: z.literal("BIO"),
     title: safeTitle,
     customSlug,
+    folderId,
     pageTitle: z.string().trim().min(1).max(120),
     bio: z.string().trim().max(280).optional(),
     avatarUrl: z
@@ -130,6 +137,8 @@ export const updateQrSchema = z
         "Only http(s) URLs are allowed",
       )
       .optional(),
+    routingRules: routingRulesSchema.nullable().optional(),
+    folderId: z.string().trim().min(1).max(64).nullable().optional(),
     uploadId: z.string().min(16).max(64).optional(),
     expiresAt: z.coerce
       .date()
