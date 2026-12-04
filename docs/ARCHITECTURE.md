@@ -14,7 +14,7 @@ Next.js web                  Expo mobile
     (validation, auth-by-token,
      viewer resolution, analytics)
         |                  |
-   PostgreSQL          S3/R2 storage
+   Neon Postgres       Neon Object Storage
   metadata + scans      large media
 ```
 
@@ -69,8 +69,8 @@ This is intentionally not a substitute for multi-user identity. If teams, owners
 
 - Next.js: Vercel or another edge/static host.
 - API: Render, Fly.io, Railway, or a container platform with TLS and a single trusted proxy.
-- Database: managed PostgreSQL/Supabase.
-- Storage: Supabase Storage or Cloudflare R2 with presigned PUT/GET URLs.
+- Database: Neon Postgres using the Prisma schema in `prisma/schema.prisma`.
+- Storage: Neon Object Storage private bucket (`quarry-media`) with presigned PUT/GET URLs. The storage adapter remains S3-compatible for local alternatives.
 - Observability: structured logs using request IDs, database metrics, storage errors, rate-limit counters, and alerting on failed uploads/PIN abuse.
 
 ## Future shared packages

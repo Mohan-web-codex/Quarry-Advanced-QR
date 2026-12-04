@@ -1,21 +1,67 @@
-# Quarry API
+# Quarry
 
-Secure, account-free backend foundation for Quarry’s universal media-to-QR studio. The API is designed to be consumed by the future Next.js web client and Expo/React Native client through the same endpoints.
+Quarry is an account-free media-to-QR studio. It turns a URL or uploaded file into a short, scannable QR destination, verifies the generated code in the browser, and lets the user export a guarded photo-blended composition.
 
-## What is implemented
+The repository currently contains the shared TypeScript/Express API and a responsive Vite/React web client. The API contract is intentionally suitable for a future Expo client; a mobile app is not claimed as complete yet.
 
-- Anonymous QR creation for text, HTTPS URLs, hosted media, and direct UPI payloads.
-- One-time management token instead of a login account. The token is returned only at creation and stored only as a salted scrypt hash.
-- Dynamic media swapping and QR controls for non-UPI links: PIN, expiry, scan limit, disable/re-enable.
-- Upload sessions with declared MIME/size, one-time claim protection, checksum capture, and local development or S3/R2-compatible storage.
-- Public viewer manifest at `/q/:slug`, PIN unlock tokens, inline local media delivery, and signed S3 media URLs.
-- Atomic scan-limit enforcement, privacy-preserving IP hashes, platform analytics, and request rate limiting.
-- UPI parser/rebuilder with strict `upi://pay` validation, INR-only enforcement, amount/note locks, and direct raw payload output.
-- Prisma/PostgreSQL schema and deployment architecture documentation.
+## What is built
 
-## Quick start
+### URL short links
 
-Requirements: Node.js 20+, PostgreSQL 15+, and npm.
+- Creates random, non-sequential slugs for HTTPS destinations.
+- Returns a clean viewer URL (`PUBLIC_VIEWER_BASE_URL/q/:slug`) and the exact QR payload.
+- The web viewer fetches a JSON manifest; direct browser requests to the API URL redirect to the original destination.
+- Management uses a one-time token rather than an account.
+
+### File-to-QR hosting
+
+- Accepts PDF, DOCX, image, audio, video, and text uploads after MIME and size validation.
+- Uses upload sessions and direct PUT URLs so large files do not pass through the API process.
+- Supports local development storage and S3-compatible Neon Object Storage through both Quarry `STORAGE_*` variables and Neon’s `AWS_*` / `S3_BUCKET_NAME` variables.
+- Serves a viewer manifest with inline image/PDF/audio/video previews or a safe download fallback.
+
+### Custom image QR editor
+
+- Generates the standard QR at error-correction level H first.
+- Draws an image layer behind the data modules, keeps the three finder patterns high contrast, and exposes direct drag/scale/opacity controls over a visible 4×4 guide.
+- Runs `jsQR` against the original, dimmed/blurred, and downscaled canvas variants.
+- Exports the verified composition as PNG or SVG.
+
+### Backend foundation
+
+- Prisma schema for QR records, assets, upload sessions, and scan events.
+- PIN locks, expiry, scan limits, disable/re-enable, dynamic URL/media updates, scan counts, platform analytics, and atomic scan-limit enforcement.
+- Strict direct `upi://pay` parsing/rebuilding with amount/note locks. UPI remains a raw payload and is not wrapped in a hosted redirect.
+- Helmet, explicit CORS, rate limits, bounded JSON bodies, safe filenames, path traversal checks, hashed management/PIN tokens, HMAC view tokens, and HMAC IP analytics.
+
+## Current boundaries
+
+- Neon credentials and live database/object-storage checks are environment-dependent. The source is wired for Neon, but this workspace cannot claim a live cloud check unless the runtime can resolve and reach the supplied Neon endpoints.
+- Prisma migrations are intentionally not committed; run the migration command against the intended Neon branch before production deployment.
+- Screenshot-to-UPI pixel decoding is a client integration boundary, not a backend image-decoding feature. A future web/mobile scanner can decode locally with jsQR, ZXing, or ML Kit and send the extracted payload to `/api/v1/upi/rebuild`.
+- No mobile app, share sheet, widget, or native camera pipeline is included in this web milestone.
+
+## Architecture
+
+```text
+frontend/ (Vite + React + TypeScript)
+   ├─ standard QR preview, jsQR stress tests, custom canvas editor
+   ├─ URL/file composer and public /q/:slug viewer
+   └─ direct PUT upload client
+
+src/ (Express + TypeScript)
+   ├─ /api/v1/qrs          QR creation, management, analytics
+   ├─ /api/v1/uploads      validated upload sessions and completion
+   ├─ /api/v1/upi          direct UPI normalization/rebuild
+   └─ /q/:slug             public manifest, URL fallback redirect, media content
+
+PostgreSQL / Neon Postgres ─ Prisma models and scan metadata
+Neon Object Storage       ─ private S3-compatible bucket, signed media URLs
+```
+
+## Local setup
+
+Requirements: Node.js 20+, npm, and PostgreSQL 15+ or a reachable Neon branch.
 
 ```powershell
 Copy-Item .env.example .env
@@ -25,50 +71,54 @@ npx prisma migrate dev --name init
 npm run dev
 ```
 
-The live check is available at `http://localhost:4000/health/live`. Use `docker compose up -d postgres` if you want the included local database container.
+In a second terminal:
 
-## API flow
+```powershell
+cd frontend
+Copy-Item .env.example .env.local
+npm install
+npm run dev
+```
 
-1. `POST /api/v1/uploads` with `{ filename, mimeType, bytes }` for PDF, DOCX, image, audio, video, or text media.
-2. `PUT` to the returned `uploadUrl`, then call `POST /api/v1/uploads/:uploadId/complete` when using S3/R2. Local uploads are marked ready by the PUT response.
-3. `POST /api/v1/qrs` with one of:
+The API runs at `http://localhost:4000`; the web studio runs at `http://localhost:5173`. Set `PUBLIC_VIEWER_BASE_URL=http://localhost:5173` and include that origin in `CORS_ORIGINS` so generated QR codes open the web viewer.
 
-   - `{ "kind": "TEXT", "text": "..." }`
-   - `{ "kind": "URL", "url": "https://..." }`
-   - `{ "kind": "MEDIA", "uploadId": "..." }`
-   - `{ "kind": "UPI", "payload": "upi://pay?pa=merchant@bank", "lockAmount": "250" }`
+For Neon Object Storage, use the Neon-provided S3-compatible values:
 
-4. For hosted QR kinds, encode the returned `publicUrl` in the client-side QR renderer. For UPI, encode the returned `qrCodeText` directly; do not wrap it in a redirect URL.
-5. Store the returned `manageToken` immediately. Send it as `X-Quarry-Manage-Token` for dashboard operations.
+```env
+STORAGE_DRIVER=s3
+AWS_ENDPOINT_URL_S3=https://your-storage-endpoint
+AWS_ACCESS_KEY_ID=your-access-key
+AWS_SECRET_ACCESS_KEY=your-secret-key
+AWS_REGION=ap-southeast-1
+S3_BUCKET_NAME=quarry-media
+```
 
-## Important API endpoints
+The API also accepts equivalent `STORAGE_ENDPOINT`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, `STORAGE_REGION`, and `STORAGE_BUCKET` names. Never commit `.env`, `.env.local`, or credentials.
 
-| Endpoint | Purpose |
-| --- | --- |
-| `POST /api/v1/qrs` | Create a QR record and receive the one-time management token |
-| `GET/PATCH /api/v1/qrs/:id` | Read or update a QR with the management token |
-| `GET /api/v1/qrs/:id/analytics` | Read non-UPI scan analytics |
-| `POST /api/v1/uploads` | Start a validated upload session |
-| `POST /api/v1/upi/rebuild` | Normalize and rebuild a raw UPI payload |
-| `GET /q/:slug` | Public viewer manifest; records a scan |
-| `POST /q/:slug/unlock` | Exchange a PIN for a short-lived viewer token |
-| `GET /q/:slug/content` | Inline local-development media delivery |
+## Verification commands
 
-The backend deliberately does not decode QR pixels or screenshot images. The web/mobile clients should decode screenshots locally with `jsQR`, ZXing, ML Kit, or Vision Camera, then send the extracted `upi://pay?...` string to `/api/v1/upi/rebuild`. This keeps payment screenshots private and keeps the backend stateless around image decoding.
+```powershell
+# API workspace
+npm run typecheck
+npm run lint
+npm run build
+npm test
 
-## Account-free security model
+# Web workspace
+cd frontend
+npm run typecheck
+npm run lint
+npm run build
+```
 
-There is no user table and no recoverable account session. A management token is generated with cryptographic randomness, returned once, and stored as a salted scrypt digest. Losing it means the QR cannot be edited; the client should offer an explicit “save/export token” step.
+Health check: `GET /health/live`.
 
-Public slugs are random and non-sequential. PINs are scrypt-hashed. Viewer tokens are short-lived HMAC-signed claims and can be sent as a bearer token or URL query token for media elements. Raw IP addresses are never stored; analytics keeps only an HMAC hash for approximate unique counts.
+## Important API flow
 
-Production requirements:
+1. `POST /api/v1/qrs` with `{ "kind": "URL", "url": "https://example.com" }`, or start a file upload with `POST /api/v1/uploads`.
+2. Upload the file to the returned `uploadUrl`, then call `/api/v1/uploads/:uploadId/complete` for S3-compatible storage.
+3. Create a `MEDIA` QR with the ready `uploadId`.
+4. Encode `publicUrl` for hosted QR kinds. Encode `qrCodeText` directly for UPI.
+5. Store the one-time `manageToken` immediately; it cannot be recovered.
 
-- Set long random `TOKEN_SIGNING_SECRET` and `ANALYTICS_HASH_SECRET` values.
-- Use `STORAGE_DRIVER=s3` with Supabase Storage, Cloudflare R2, or another S3-compatible bucket.
-- Put the API behind TLS and a correctly configured single trusted proxy.
-- Use an explicit `CORS_ORIGINS` list; do not use `*` in production.
-- Add object-virus scanning and a retention worker before accepting untrusted business uploads at scale.
-- Keep UPI as a direct raw payload. The backend rejects hosted UPI redirects, expiry, scan limits, analytics, and dynamic UPI mutation.
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the shared web/mobile architecture, data lifecycle, threat model, and deployment boundaries.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for lifecycle, security boundaries, and deployment notes.
