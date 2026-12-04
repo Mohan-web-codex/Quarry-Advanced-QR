@@ -29,6 +29,7 @@ import { ScheduleRedirectsEditor } from "./components/ScheduleRedirectsEditor";
 import { MyQrsDashboard } from "./components/MyQrsDashboard";
 import { BulkGenerator } from "./components/BulkGenerator";
 import { DevelopersPage } from "./components/DevelopersPage";
+import { AnalyticsPage } from "./components/AnalyticsPage";
 
 const ACCEPTED_MEDIA = ".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,.mp3,.wav,.mp4,.webm";
 
@@ -218,11 +219,13 @@ function AuthPanel({
   onClose: () => void;
   onAuthenticated: (user: AuthUser) => void;
 }) {
-  const [mode, setMode] = useState<"signup" | "signin">("signup");
+  const [mode, setMode] = useState<"signup" | "signin">("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState<string>();
 
   async function submit(event: React.FormEvent) {
@@ -256,6 +259,29 @@ function AuthPanel({
     }
   }
 
+  async function signInWithGoogle() {
+    if (!authClient) {
+      setError("Neon Auth is not configured for this build.");
+      return;
+    }
+    setGoogleBusy(true);
+    setError(undefined);
+    try {
+      const response = await authClient.signIn.social({
+        provider: "google",
+        callbackURL: window.location.href,
+      });
+      if (response?.error) {
+        throw new Error(response.error.message || "Google sign-in failed.");
+      }
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Google sign-in failed.",
+      );
+      setGoogleBusy(false);
+    }
+  }
+
   return (
     <div
       className="auth-backdrop"
@@ -272,7 +298,6 @@ function AuthPanel({
       >
         <div className="panel-heading">
           <div>
-            <span className="eyebrow">Neon Auth</span>
             <h2 id="auth-title">
               {mode === "signup"
                 ? "Create your Quarry account"
@@ -291,6 +316,40 @@ function AuthPanel({
           Save your workspace and manage codes across devices. Your QR links
           still work without an account.
         </p>
+        <button
+          type="button"
+          className="button button-secondary button-wide google-auth-btn"
+          onClick={() => void signInWithGoogle()}
+          disabled={busy || googleBusy}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path
+              fill="#4285F4"
+              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+            />
+            <path
+              fill="#34A853"
+              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+            />
+            <path
+              fill="#EA4335"
+              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+            />
+          </svg>
+          {googleBusy ? "Redirecting to Google…" : "Continue with Google"}
+        </button>
+        <div className="auth-divider">
+          <span>or</span>
+        </div>
         <form className="auth-form" onSubmit={submit}>
           {mode === "signup" && (
             <label className="field">
@@ -315,24 +374,34 @@ function AuthPanel({
           </label>
           <label className="field">
             <span>Password</span>
-            <input
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              type="password"
-              minLength={8}
-              autoComplete={
-                mode === "signup" ? "new-password" : "current-password"
-              }
-              required
-            />
+            <div className="password-input-wrap">
+              <input
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                type={showPassword ? "text" : "password"}
+                minLength={8}
+                autoComplete={
+                  mode === "signup" ? "new-password" : "current-password"
+                }
+                required
+              />
+              <button
+                type="button"
+                className="password-toggle-btn"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
             <small>Use at least 8 characters.</small>
           </label>
           <button
             className="button button-primary button-wide"
             type="submit"
-            disabled={busy}
+            disabled={busy || googleBusy}
           >
-            {busy ? "Working…" : mode === "signup" ? "Sign up" : "Sign in"}
+            {busy ? "Working…" : mode === "signup" ? "Sign up" : "Log in"}
             <Icon name="arrow" size={16} />
           </button>
         </form>
@@ -350,7 +419,7 @@ function AuthPanel({
           }}
         >
           {mode === "signup"
-            ? "Already have an account? Sign in"
+            ? "Already have an account? Log in"
             : "Need an account? Sign up"}
         </button>
       </section>
@@ -882,19 +951,23 @@ function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
-type WorkspaceView = "studio" | "dashboard" | "bulk" | "developers";
+type WorkspaceView = "studio" | "dashboard" | "bulk" | "analytics" | "developers";
 
 function viewFromPath(pathname: string): WorkspaceView {
   if (pathname === "/bulk") return "bulk";
+  if (pathname === "/analytics") return "analytics";
   if (pathname === "/developers") return "developers";
-  if (pathname === "/folders" || pathname === "/my-qrs") return "dashboard";
+  if (pathname === "/qrs" || pathname === "/folders" || pathname === "/my-qrs") {
+    return "dashboard";
+  }
   return "studio";
 }
 
 function pathForView(view: WorkspaceView): string {
   if (view === "bulk") return "/bulk";
+  if (view === "analytics") return "/analytics";
   if (view === "developers") return "/developers";
-  if (view === "dashboard") return "/folders";
+  if (view === "dashboard") return "/qrs";
   return "/";
 }
 
@@ -922,6 +995,9 @@ function Studio() {
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [selectedFolderId, setSelectedFolderId] = useState<string>("");
+  const [studioPin, setStudioPin] = useState("");
+  const [studioMaxScans, setStudioMaxScans] = useState("");
+  const [studioExpiresAt, setStudioExpiresAt] = useState("");
   const [title, setTitle] = useState("");
   const [customSlug, setCustomSlug] = useState("");
   const [slugFeedback, setSlugFeedback] = useState<{
@@ -1247,6 +1323,13 @@ function Studio() {
         title: title.trim() || undefined,
         customSlug: customSlug.trim() || undefined,
         folderId: selectedFolderId || undefined,
+        pin: studioPin.trim() || undefined,
+        maxScans: studioMaxScans.trim()
+          ? Number(studioMaxScans.trim())
+          : undefined,
+        expiresAt: studioExpiresAt
+          ? new Date(studioExpiresAt).toISOString()
+          : undefined,
       };
       if (mode === "URL") {
         if (routingRules && routingRules.rules.length > 0) {
@@ -1350,7 +1433,7 @@ function Studio() {
             <span>Create QR</span>
           </a>
           <a
-            href="/folders"
+            href="/qrs"
             className={`nav-item ${activeView === "dashboard" ? "active" : ""}`}
             onClick={(event) => {
               event.preventDefault();
@@ -1372,6 +1455,17 @@ function Studio() {
             <span>Bulk Generator</span>
           </a>
           <a
+            href="/analytics"
+            className={`nav-item ${activeView === "analytics" ? "active" : ""}`}
+            onClick={(event) => {
+              event.preventDefault();
+              navigateView("analytics");
+            }}
+          >
+            <Icon name="scan" />
+            <span>Analytics</span>
+          </a>
+          <a
             href="/developers"
             className={`nav-item ${activeView === "developers" ? "active" : ""}`}
             onClick={(event) => {
@@ -1382,11 +1476,6 @@ function Studio() {
             <Icon name="spark" />
             <span>Developers (API)</span>
           </a>
-          <button type="button" className="nav-item" disabled>
-            <Icon name="scan" />
-            <span>Verify</span>
-            <small>coming soon</small>
-          </button>
         </nav>
         <div className="rail-note">
           <span className="rail-note-dot" />
@@ -1411,7 +1500,9 @@ function Studio() {
                   ? "My QRs & Folders"
                   : activeView === "bulk"
                     ? "Bulk Generator"
-                    : "Developers (API)"}
+                    : activeView === "analytics"
+                      ? "Analytics"
+                      : "Developers (API)"}
             </strong>
           </div>
           <div className="mobile-view-switch" role="navigation" aria-label="Mobile views">
@@ -1427,7 +1518,7 @@ function Studio() {
               className={`mobile-view-tab ${activeView === "dashboard" ? "active" : ""}`}
               onClick={() => navigateView("dashboard")}
             >
-              Folders
+              QRs
             </button>
             <button
               type="button"
@@ -1435,6 +1526,13 @@ function Studio() {
               onClick={() => navigateView("bulk")}
             >
               Bulk
+            </button>
+            <button
+              type="button"
+              className={`mobile-view-tab ${activeView === "analytics" ? "active" : ""}`}
+              onClick={() => navigateView("analytics")}
+            >
+              Stats
             </button>
             <button
               type="button"
@@ -1476,6 +1574,8 @@ function Studio() {
         <div className="workspace-content">
           {activeView === "bulk" ? (
             <BulkGenerator />
+          ) : activeView === "analytics" ? (
+            <AnalyticsPage onCreateQr={() => navigateView("studio")} />
           ) : activeView === "developers" ? (
             <DevelopersPage />
           ) : activeView === "dashboard" ? (
@@ -1949,6 +2049,51 @@ function Studio() {
                       ))}
                     </select>
                   </label>
+                  <details className="studio-privacy-details">
+                    <summary>
+                      <Icon name="lock" size={14} />
+                      <span>Privacy &amp; scan limits</span>
+                      <small>optional</small>
+                    </summary>
+                    <div className="studio-privacy-fields">
+                      <div className="field-grid">
+                        <label className="field">
+                          <span>Access PIN (4–12 digits)</span>
+                          <input
+                            inputMode="numeric"
+                            pattern="[0-9]{4,12}"
+                            value={studioPin}
+                            onChange={(event) =>
+                              setStudioPin(event.target.value)
+                            }
+                            placeholder="None"
+                          />
+                        </label>
+                        <label className="field">
+                          <span>Max scans</span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={studioMaxScans}
+                            onChange={(event) =>
+                              setStudioMaxScans(event.target.value)
+                            }
+                            placeholder="Unlimited"
+                          />
+                        </label>
+                      </div>
+                      <label className="field">
+                        <span>Expires at</span>
+                        <input
+                          type="datetime-local"
+                          value={studioExpiresAt}
+                          onChange={(event) =>
+                            setStudioExpiresAt(event.target.value)
+                          }
+                        />
+                      </label>
+                    </div>
+                  </details>
                 </>
               )}
               <div className="composer-footer">

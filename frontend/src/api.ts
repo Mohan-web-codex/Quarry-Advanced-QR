@@ -72,6 +72,7 @@ export type DashboardQr = {
   maxScans?: number | null;
   expiresAt?: string | null;
   disabled?: boolean;
+  pinProtected?: boolean;
   defaultUrl?: string | null;
   folderId: string | null;
   folder: Folder | null;

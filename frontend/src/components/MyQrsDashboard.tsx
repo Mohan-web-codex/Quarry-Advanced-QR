@@ -17,6 +17,25 @@ const FOLDER_COLORS = [
   "#DC2626",
 ];
 
+type SettingsDraft = {
+  title: string;
+  customSlug: string;
+  url: string;
+  pin: string;
+  clearPin: boolean;
+  maxScans: string;
+  expiresAt: string;
+  disabled: boolean;
+};
+
+function toLocalDatetimeValue(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function validateRoutingRules(rules: RoutingRules | null): string | null {
   if (!rules || rules.rules.length === 0) return null;
   for (let i = 0; i < rules.rules.length; i += 1) {
@@ -50,6 +69,7 @@ export function MyQrsDashboard({
   const [folders, setFolders] = useState<Folder[]>([]);
   const [qrs, setQrs] = useState<DashboardQr[]>([]);
   const [activeFilter, setActiveFilter] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -64,7 +84,11 @@ export function MyQrsDashboard({
   const [draftSchedules, setDraftSchedules] = useState<
     Record<string, RoutingRules | null>
   >({});
+  const [settingsDrafts, setSettingsDrafts] = useState<
+    Record<string, SettingsDraft>
+  >({});
   const [savingQrId, setSavingQrId] = useState<string | null>(null);
+  const [savingCoreQrId, setSavingCoreQrId] = useState<string | null>(null);
   const [assigningQrId, setAssigningQrId] = useState<string | null>(null);
   const [resolvePreview, setResolvePreview] = useState<
     Record<string, ResolveResult>
@@ -90,7 +114,9 @@ export function MyQrsDashboard({
       });
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : "Unable to load your QR library.",
+        cause instanceof Error
+          ? cause.message
+          : "Unable to load your QR library.",
       );
     } finally {
       setLoading(false);
@@ -107,12 +133,24 @@ export function MyQrsDashboard({
   );
 
   const filteredQrs = useMemo(() => {
-    if (activeFilter === "all") return qrs;
-    if (activeFilter === "uncategorized") {
-      return qrs.filter((qr) => !qr.folderId);
-    }
-    return qrs.filter((qr) => qr.folderId === activeFilter);
-  }, [qrs, activeFilter]);
+    const query = searchQuery.trim().toLowerCase();
+    return qrs.filter((qr) => {
+      if (activeFilter === "uncategorized" && qr.folderId) return false;
+      if (
+        activeFilter !== "all" &&
+        activeFilter !== "uncategorized" &&
+        qr.folderId !== activeFilter
+      ) {
+        return false;
+      }
+      if (!query) return true;
+      return (
+        (qr.title || "").toLowerCase().includes(query) ||
+        qr.slug.toLowerCase().includes(query) ||
+        (qr.defaultUrl || "").toLowerCase().includes(query)
+      );
+    });
+  }, [qrs, activeFilter, searchQuery]);
 
   async function createFolder(event: React.FormEvent) {
     event.preventDefault();
@@ -152,7 +190,9 @@ export function MyQrsDashboard({
         method: "DELETE",
       });
       if (activeFilter === folder.id) setActiveFilter("all");
-      setNotice(`Deleted folder "${folder.name}". Its QRs remain uncategorized.`);
+      setNotice(
+        `Deleted folder "${folder.name}". Its QRs remain uncategorized.`,
+      );
       await refreshAll();
     } catch (cause) {
       setError(
@@ -182,6 +222,73 @@ export function MyQrsDashboard({
     }
   }
 
+  async function saveCoreSettings(qr: DashboardQr) {
+    const draft = settingsDrafts[qr.id];
+    if (!draft) return;
+    if (draft.pin && !/^\d{4,12}$/.test(draft.pin)) {
+      setError("PIN must be 4–12 digits.");
+      return;
+    }
+    if (qr.kind === "URL" && draft.url.trim()) {
+      try {
+        const parsed = new URL(draft.url.trim());
+        if (!["http:", "https:"].includes(parsed.protocol)) {
+          setError("Destination URL must start with http:// or https://.");
+          return;
+        }
+      } catch {
+        setError("Enter a valid destination URL.");
+        return;
+      }
+    }
+
+    setSavingCoreQrId(qr.id);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const body: Record<string, unknown> = {
+        title: draft.title.trim() || undefined,
+        disabled: draft.disabled,
+        maxScans: draft.maxScans.trim() ? Number(draft.maxScans.trim()) : null,
+        expiresAt: draft.expiresAt
+          ? new Date(draft.expiresAt).toISOString()
+          : null,
+      };
+      if (draft.customSlug.trim() && draft.customSlug.trim() !== qr.slug) {
+        body.customSlug = draft.customSlug.trim().toLowerCase();
+      }
+      if (qr.kind === "URL" && draft.url.trim()) {
+        body.url = draft.url.trim();
+      }
+      if (draft.clearPin) {
+        body.pin = null;
+      } else if (draft.pin) {
+        body.pin = draft.pin;
+      }
+
+      await apiRequest(`/api/v1/qrs/${encodeURIComponent(qr.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      await refreshAll();
+      setSettingsDrafts((current) => ({
+        ...current,
+        [qr.id]: {
+          ...draft,
+          pin: "",
+          clearPin: false,
+        },
+      }));
+      setNotice(`Saved settings for /q/${draft.customSlug.trim() || qr.slug}.`);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not save QR settings.",
+      );
+    } finally {
+      setSavingCoreQrId(null);
+    }
+  }
+
   async function saveSchedule(qr: DashboardQr) {
     const draft = draftSchedules[qr.id] ?? null;
     const validationError = validateRoutingRules(draft);
@@ -203,13 +310,13 @@ export function MyQrsDashboard({
               })),
             }
           : null;
-      const updated = await apiRequest<{ id: string; routingRules: RoutingRules | null }>(
-        `/api/v1/qrs/${encodeURIComponent(qr.id)}/routing-rules`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ routingRules: normalized }),
-        },
-      );
+      const updated = await apiRequest<{
+        id: string;
+        routingRules: RoutingRules | null;
+      }>(`/api/v1/qrs/${encodeURIComponent(qr.id)}/routing-rules`, {
+        method: "PATCH",
+        body: JSON.stringify({ routingRules: normalized }),
+      });
       setQrs((current) =>
         current.map((item) =>
           item.id === qr.id
@@ -258,6 +365,19 @@ export function MyQrsDashboard({
       ...current,
       [qr.id]: qr.routingRules ?? null,
     }));
+    setSettingsDrafts((current) => ({
+      ...current,
+      [qr.id]: {
+        title: qr.title || "",
+        customSlug: qr.slug,
+        url: qr.defaultUrl || "",
+        pin: "",
+        clearPin: false,
+        maxScans: qr.maxScans ? String(qr.maxScans) : "",
+        expiresAt: toLocalDatetimeValue(qr.expiresAt),
+        disabled: Boolean(qr.disabled),
+      },
+    }));
     setOpenSettingsQrId(qr.id);
   }
 
@@ -267,8 +387,8 @@ export function MyQrsDashboard({
         <div>
           <h1>My QRs &amp; Folders</h1>
           <p>
-            Organize campaigns into folders, move codes between groups, and
-            configure time-based redirects.
+            Organize campaigns into folders, swap dynamic destinations, lock
+            links with PINs or expiry, and configure scheduled redirects.
           </p>
         </div>
         <div className="dashboard-header-actions">
@@ -292,62 +412,78 @@ export function MyQrsDashboard({
         </div>
       </div>
 
-      <div className="folder-pills" role="tablist" aria-label="Campaign folders">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeFilter === "all"}
-          className={`folder-pill ${activeFilter === "all" ? "active" : ""}`}
-          onClick={() => setActiveFilter("all")}
+      <div className="dashboard-toolbar">
+        <div
+          className="folder-pills"
+          role="tablist"
+          aria-label="Campaign folders"
         >
-          <span>All QRs</span>
-          <small>{qrs.length}</small>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeFilter === "uncategorized"}
-          className={`folder-pill ${activeFilter === "uncategorized" ? "active" : ""}`}
-          onClick={() => setActiveFilter("uncategorized")}
-        >
-          <span>Uncategorized</span>
-          <small>{uncategorizedCount}</small>
-        </button>
-        {folders.map((folder) => {
-          const count =
-            folder.qrCount ??
-            qrs.filter((qr) => qr.folderId === folder.id).length;
-          return (
-            <div
-              key={folder.id}
-              className={`folder-pill-group ${activeFilter === folder.id ? "active" : ""}`}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeFilter === folder.id}
-                className={`folder-pill ${activeFilter === folder.id ? "active" : ""}`}
-                onClick={() => setActiveFilter(folder.id)}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeFilter === "all"}
+            className={`folder-pill ${activeFilter === "all" ? "active" : ""}`}
+            onClick={() => setActiveFilter("all")}
+          >
+            <span>All QRs</span>
+            <small className="tabular-nums">{qrs.length}</small>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeFilter === "uncategorized"}
+            className={`folder-pill ${activeFilter === "uncategorized" ? "active" : ""}`}
+            onClick={() => setActiveFilter("uncategorized")}
+          >
+            <span>Uncategorized</span>
+            <small className="tabular-nums">{uncategorizedCount}</small>
+          </button>
+          {folders.map((folder) => {
+            const count =
+              folder.qrCount ??
+              qrs.filter((qr) => qr.folderId === folder.id).length;
+            return (
+              <div
+                key={folder.id}
+                className={`folder-pill-group ${activeFilter === folder.id ? "active" : ""}`}
               >
-                <span
-                  className="folder-dot"
-                  style={{ backgroundColor: folder.color }}
-                />
-                <span>{folder.name}</span>
-                <small>{count}</small>
-              </button>
-              <button
-                type="button"
-                className="folder-pill-delete"
-                onClick={() => void deleteFolder(folder)}
-                aria-label={`Delete folder ${folder.name}`}
-                title={`Delete folder ${folder.name}`}
-              >
-                ×
-              </button>
-            </div>
-          );
-        })}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeFilter === folder.id}
+                  className={`folder-pill ${activeFilter === folder.id ? "active" : ""}`}
+                  onClick={() => setActiveFilter(folder.id)}
+                >
+                  <span
+                    className="folder-dot"
+                    style={{ backgroundColor: folder.color }}
+                  />
+                  <span>{folder.name}</span>
+                  <small className="tabular-nums">{count}</small>
+                </button>
+                <button
+                  type="button"
+                  className="folder-pill-delete"
+                  onClick={() => void deleteFolder(folder)}
+                  aria-label={`Delete folder ${folder.name}`}
+                  title={`Delete folder ${folder.name}`}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        {qrs.length > 0 && (
+          <input
+            type="search"
+            className="dashboard-search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Filter by title, slug, or URL…"
+            aria-label="Search QR codes"
+          />
+        )}
       </div>
 
       {error && (
@@ -362,20 +498,22 @@ export function MyQrsDashboard({
       )}
 
       {loading ? (
-        <div className="panel dashboard-empty">
-          <p>Loading your QRs and folders…</p>
+        <div className="qr-cards-grid" aria-busy="true">
+          <div className="panel skeleton-card-tall" />
+          <div className="panel skeleton-card-tall" />
+          <div className="panel skeleton-card-tall" />
         </div>
       ) : filteredQrs.length === 0 ? (
         <div className="panel dashboard-empty">
           <h3>
             {qrs.length === 0
               ? "No QR codes saved in this browser yet"
-              : "No QR codes in this folder"}
+              : "No matching QR codes"}
           </h3>
           <p>
             {qrs.length === 0
               ? "Create your first QR in the Studio and it will appear here automatically."
-              : "Assign any QR card to this folder or create a new code."}
+              : "Try clearing your search filter or assigning QRs to this folder."}
           </p>
           <button
             type="button"
@@ -391,6 +529,7 @@ export function MyQrsDashboard({
             const scheduleCount = qr.routingRules?.rules?.length ?? 0;
             const settingsOpen = openSettingsQrId === qr.id;
             const resolved = resolvePreview[qr.id];
+            const draft = settingsDrafts[qr.id];
             return (
               <article className="panel qr-card" key={qr.id}>
                 <div className="qr-card-top">
@@ -409,6 +548,14 @@ export function MyQrsDashboard({
                         Uncategorized
                       </span>
                     )}
+                    {qr.pinProtected && (
+                      <span className="schedule-badge">PIN</span>
+                    )}
+                    {qr.disabled && (
+                      <span className="status-pill status-pill-bad">
+                        Paused
+                      </span>
+                    )}
                     {scheduleCount > 0 && (
                       <span className="schedule-badge">
                         {scheduleCount}{" "}
@@ -416,14 +563,12 @@ export function MyQrsDashboard({
                       </span>
                     )}
                   </div>
-                  <span className="qr-card-scans">
+                  <span className="qr-card-scans tabular-nums">
                     {qr.scanCount ?? 0} scans
                   </span>
                 </div>
 
-                <h3 className="qr-card-title">
-                  {qr.title || `/${qr.slug}`}
-                </h3>
+                <h3 className="qr-card-title">{qr.title || `/${qr.slug}`}</h3>
                 <p className="qr-card-slug">
                   {qr.publicUrl || `/q/${qr.slug}`}
                 </p>
@@ -485,14 +630,174 @@ export function MyQrsDashboard({
                   </button>
                 </div>
 
-                {settingsOpen && (
+                {settingsOpen && draft && (
                   <div className="qr-card-settings">
-                    <div className="qr-settings-meta">
+                    <div className="qr-settings-meta tabular-nums">
                       <span>Slug: /{qr.slug}</span>
                       <span>
-                        Created:{" "}
-                        {new Date(qr.createdAt).toLocaleDateString()}
+                        Created: {new Date(qr.createdAt).toLocaleDateString()}
                       </span>
+                    </div>
+
+                    <div className="qr-settings-block">
+                      <strong>Dynamic Destination &amp; Privacy Locks</strong>
+                      <div className="qr-settings-fields">
+                        <label className="field">
+                          <span>Title</span>
+                          <input
+                            value={draft.title}
+                            onChange={(event) =>
+                              setSettingsDrafts((current) => ({
+                                ...current,
+                                [qr.id]: { ...draft, title: event.target.value },
+                              }))
+                            }
+                            maxLength={120}
+                          />
+                        </label>
+                        <label className="field">
+                          <span>Custom slug</span>
+                          <input
+                            value={draft.customSlug}
+                            onChange={(event) =>
+                              setSettingsDrafts((current) => ({
+                                ...current,
+                                [qr.id]: {
+                                  ...draft,
+                                  customSlug: event.target.value.toLowerCase(),
+                                },
+                              }))
+                            }
+                            maxLength={40}
+                          />
+                        </label>
+                        {qr.kind === "URL" && (
+                          <label className="field">
+                            <span>Destination URL</span>
+                            <input
+                              type="url"
+                              value={draft.url}
+                              onChange={(event) =>
+                                setSettingsDrafts((current) => ({
+                                  ...current,
+                                  [qr.id]: { ...draft, url: event.target.value },
+                                }))
+                              }
+                            />
+                          </label>
+                        )}
+                        <div className="schedule-time-grid">
+                          <label className="field">
+                            <span>
+                              {qr.pinProtected
+                                ? "Replace PIN (4–12 digits)"
+                                : "Set PIN (optional)"}
+                            </span>
+                            <input
+                              inputMode="numeric"
+                              value={draft.pin}
+                              onChange={(event) =>
+                                setSettingsDrafts((current) => ({
+                                  ...current,
+                                  [qr.id]: {
+                                    ...draft,
+                                    pin: event.target.value,
+                                    clearPin: false,
+                                  },
+                                }))
+                              }
+                              placeholder={
+                                qr.pinProtected ? "••••" : "4–12 digits"
+                              }
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Max scans</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={draft.maxScans}
+                              onChange={(event) =>
+                                setSettingsDrafts((current) => ({
+                                  ...current,
+                                  [qr.id]: {
+                                    ...draft,
+                                    maxScans: event.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="Unlimited"
+                            />
+                          </label>
+                        </div>
+                        <label className="field">
+                          <span>Expires at</span>
+                          <input
+                            type="datetime-local"
+                            value={draft.expiresAt}
+                            onChange={(event) =>
+                              setSettingsDrafts((current) => ({
+                                ...current,
+                                [qr.id]: {
+                                  ...draft,
+                                  expiresAt: event.target.value,
+                                },
+                              }))
+                            }
+                          />
+                        </label>
+                        <div className="qr-toggle-row">
+                          <label className="qr-checkbox-label">
+                            <input
+                              type="checkbox"
+                              checked={draft.disabled}
+                              onChange={(event) =>
+                                setSettingsDrafts((current) => ({
+                                  ...current,
+                                  [qr.id]: {
+                                    ...draft,
+                                    disabled: event.target.checked,
+                                  },
+                                }))
+                              }
+                            />
+                            <span>Pause QR redirects</span>
+                          </label>
+                          {qr.pinProtected && (
+                            <label className="qr-checkbox-label">
+                              <input
+                                type="checkbox"
+                                checked={draft.clearPin}
+                                onChange={(event) =>
+                                  setSettingsDrafts((current) => ({
+                                    ...current,
+                                    [qr.id]: {
+                                      ...draft,
+                                      clearPin: event.target.checked,
+                                      pin: event.target.checked
+                                        ? ""
+                                        : draft.pin,
+                                    },
+                                  }))
+                                }
+                              />
+                              <span>Remove PIN</span>
+                            </label>
+                          )}
+                        </div>
+                      </div>
+                      <div className="schedule-actions">
+                        <button
+                          type="button"
+                          className="button button-primary compact-button"
+                          onClick={() => void saveCoreSettings(qr)}
+                          disabled={savingCoreQrId === qr.id}
+                        >
+                          {savingCoreQrId === qr.id
+                            ? "Saving…"
+                            : "Save settings"}
+                        </button>
+                      </div>
                     </div>
 
                     {qr.kind === "URL" ? (
@@ -533,8 +838,9 @@ export function MyQrsDashboard({
                       </>
                     ) : (
                       <p className="schedule-empty-note">
-                        Scheduled redirects are available for URL QRs. Use the
-                        folder selector above to organize this {qr.kind} code.
+                        Scheduled redirects are available for URL QRs. Use
+                        Dynamic Destination &amp; Privacy Locks above to update
+                        this {qr.kind} code.
                       </p>
                     )}
                   </div>
@@ -561,7 +867,6 @@ export function MyQrsDashboard({
           >
             <div className="panel-heading">
               <div>
-                <span className="eyebrow">Campaign Folders</span>
                 <h2 id="new-folder-title">New Folder</h2>
               </div>
               <button

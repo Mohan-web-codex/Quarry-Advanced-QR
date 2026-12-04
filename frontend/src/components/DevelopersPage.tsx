@@ -278,11 +278,18 @@ export function DevelopersPage() {
               </thead>
               <tbody>
                 {loading ? (
-                  <tr>
-                    <td colSpan={5} className="bulk-empty-cell">
-                      Loading API keys…
-                    </td>
-                  </tr>
+                  <>
+                    <tr>
+                      <td colSpan={5}>
+                        <div className="skeleton-line" />
+                      </td>
+                    </tr>
+                    <tr>
+                      <td colSpan={5}>
+                        <div className="skeleton-line" />
+                      </td>
+                    </tr>
+                  </>
                 ) : keys.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="bulk-empty-cell">
