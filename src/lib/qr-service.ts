@@ -6,22 +6,26 @@ import { createDownloadPlan } from "../storage/storage.js";
 import { createViewToken, hashIp, verifyViewToken } from "./security.js";
 import { HttpError } from "../middleware/errors.js";
 
-type QrCode = Prisma.QrCodeGetPayload<{ select: {
-  id: true;
-  slug: true;
-  kind: true;
-  title: true;
-  payload: true;
-  manageTokenHash: true;
-  pinHash: true;
-  expiresAt: true;
-  maxScans: true;
-  scanCount: true;
-  disabledAt: true;
-  createdAt: true;
-  updatedAt: true;
-} }>;
-type QrWithAsset = Prisma.QrCodeGetPayload<{ include: { asset: true } }>;
+type QrCode = Prisma.QrCodeGetPayload<{
+  select: {
+    id: true;
+    slug: true;
+    kind: true;
+    title: true;
+    payload: true;
+    manageTokenHash: true;
+    pinHash: true;
+    expiresAt: true;
+    maxScans: true;
+    scanCount: true;
+    disabledAt: true;
+    createdAt: true;
+    updatedAt: true;
+  };
+}>;
+type QrWithAsset = Prisma.QrCodeGetPayload<{
+  include: { asset: true; bioPage: true };
+}>;
 
 export function publicUrl(slug: string): string {
   return `${config.viewerBaseUrl}/q/${slug}`;
@@ -33,23 +37,36 @@ export function qrText(qr: QrCode): string {
 }
 
 export async function findQrBySlug(slug: string): Promise<QrWithAsset> {
-  const qr = await prisma.qrCode.findUnique({ where: { slug }, include: { asset: true } });
+  const qr = await prisma.qrCode.findUnique({
+    where: { slug },
+    include: { asset: true, bioPage: true },
+  });
   if (!qr) throw new HttpError(404, "QR code not found", "QR_NOT_FOUND");
   return qr;
 }
 
 export async function consumeScan(qr: QrCode, req: Request): Promise<void> {
-  if (qr.disabledAt) throw new HttpError(410, "This QR code has been disabled", "QR_DISABLED");
-  if (qr.expiresAt && qr.expiresAt.getTime() <= Date.now()) throw new HttpError(410, "This QR code has expired", "QR_EXPIRED");
+  if (qr.disabledAt)
+    throw new HttpError(410, "This QR code has been disabled", "QR_DISABLED");
+  if (qr.expiresAt && qr.expiresAt.getTime() <= Date.now())
+    throw new HttpError(410, "This QR code has expired", "QR_EXPIRED");
 
   if (qr.maxScans !== null) {
     const result = await prisma.qrCode.updateMany({
       where: { id: qr.id, scanCount: { lt: qr.maxScans }, disabledAt: null },
-      data: { scanCount: { increment: 1 } }
+      data: { scanCount: { increment: 1 } },
     });
-    if (result.count !== 1) throw new HttpError(410, "This QR code has reached its scan limit", "SCAN_LIMIT_REACHED");
+    if (result.count !== 1)
+      throw new HttpError(
+        410,
+        "This QR code has reached its scan limit",
+        "SCAN_LIMIT_REACHED",
+      );
   } else {
-    await prisma.qrCode.update({ where: { id: qr.id }, data: { scanCount: { increment: 1 } } });
+    await prisma.qrCode.update({
+      where: { id: qr.id },
+      data: { scanCount: { increment: 1 } },
+    });
   }
 
   await prisma.scanEvent.create({
@@ -57,8 +74,8 @@ export async function consumeScan(qr: QrCode, req: Request): Promise<void> {
       qrId: qr.id,
       ipHash: hashIp(req.ip),
       userAgent: req.get("user-agent")?.slice(0, 512),
-      platform: detectPlatform(req.get("user-agent"))
-    }
+      platform: detectPlatform(req.get("user-agent")),
+    },
   });
 }
 
@@ -72,7 +89,10 @@ function detectPlatform(userAgent: string | undefined): string | null {
   return "other";
 }
 
-export async function buildViewerManifest(qr: QrWithAsset, accessToken?: string): Promise<Record<string, unknown>> {
+export async function buildViewerManifest(
+  qr: QrWithAsset,
+  accessToken?: string,
+): Promise<Record<string, unknown>> {
   const payload = JSON.parse(qr.payload) as Record<string, string>;
   const base = {
     id: qr.id,
@@ -81,23 +101,53 @@ export async function buildViewerManifest(qr: QrWithAsset, accessToken?: string)
     title: qr.title,
     scanCount: qr.scanCount,
     expiresAt: qr.expiresAt,
-    remainingScans: qr.maxScans === null ? null : Math.max(qr.maxScans - qr.scanCount, 0),
-    privacy: { pinProtected: Boolean(qr.pinHash), maxScans: qr.maxScans, expiresAt: qr.expiresAt },
-    publicUrl: publicUrl(qr.slug)
+    remainingScans:
+      qr.maxScans === null ? null : Math.max(qr.maxScans - qr.scanCount, 0),
+    privacy: {
+      pinProtected: Boolean(qr.pinHash),
+      maxScans: qr.maxScans,
+      expiresAt: qr.expiresAt,
+    },
+    publicUrl: publicUrl(qr.slug),
   };
 
   if (qr.kind === "TEXT") return { ...base, text: payload.text };
   if (qr.kind === "URL") return { ...base, url: payload.url };
   if (qr.kind === "UPI") return { ...base, upiPayload: payload.upiPayload };
-  if (!qr.asset) throw new HttpError(500, "Media asset is missing", "MEDIA_ASSET_MISSING");
+  if (qr.kind === "BIO") {
+    if (!qr.bioPage)
+      throw new HttpError(500, "Bio page is missing", "BIO_PAGE_MISSING");
+    return {
+      ...base,
+      bio: {
+        pageTitle: qr.bioPage.pageTitle,
+        bio: qr.bioPage.bio,
+        avatarUrl: qr.bioPage.avatarUrl,
+        themeColor: qr.bioPage.themeColor,
+        links: qr.bioPage.links,
+      },
+    };
+  }
+  if (!qr.asset)
+    throw new HttpError(500, "Media asset is missing", "MEDIA_ASSET_MISSING");
 
-  const download = await createDownloadPlan(qr.asset.storageKey, qr.asset.mimeType, qr.asset.originalName);
-  const url = download.expiresIn === 0
-    ? `${config.publicBaseUrl}/q/${qr.slug}/content${accessToken ? `?access=${encodeURIComponent(accessToken)}` : ""}`
-    : download.url;
+  const download = await createDownloadPlan(
+    qr.asset.storageKey,
+    qr.asset.mimeType,
+    qr.asset.originalName,
+  );
+  const url =
+    download.expiresIn === 0
+      ? `${config.publicBaseUrl}/q/${qr.slug}/content${accessToken ? `?access=${encodeURIComponent(accessToken)}` : ""}`
+      : download.url;
   return {
     ...base,
-    media: { url, mimeType: qr.asset.mimeType, filename: qr.asset.originalName, bytes: qr.asset.byteSize }
+    media: {
+      url,
+      mimeType: qr.asset.mimeType,
+      filename: qr.asset.originalName,
+      bytes: qr.asset.byteSize,
+    },
   };
 }
 
@@ -106,18 +156,37 @@ export function accessTokenFor(qr: QrCode): string {
 }
 
 export function assertViewToken(token: string | undefined, qr: QrCode): void {
-  if (!token || !verifyViewToken(token, qr.id, qr.slug)) throw new HttpError(403, "View token is invalid or expired", "VIEW_TOKEN_INVALID");
+  if (!token || !verifyViewToken(token, qr.id, qr.slug))
+    throw new HttpError(
+      403,
+      "View token is invalid or expired",
+      "VIEW_TOKEN_INVALID",
+    );
 }
 
 export type QrPayload = { text?: string; url?: string; upiPayload?: string };
 
 export function payloadFor(kind: QrCode["kind"], payload: QrPayload): string {
-  if (kind === "TEXT" && payload.text !== undefined) return JSON.stringify({ text: payload.text });
-  if (kind === "URL" && payload.url !== undefined) return JSON.stringify({ url: payload.url });
-  if (kind === "UPI" && payload.upiPayload !== undefined) return JSON.stringify({ upiPayload: payload.upiPayload });
-  throw new HttpError(400, `Payload does not match QR kind ${kind}`, "PAYLOAD_KIND_MISMATCH");
+  if (kind === "TEXT" && payload.text !== undefined)
+    return JSON.stringify({ text: payload.text });
+  if (kind === "URL" && payload.url !== undefined)
+    return JSON.stringify({ url: payload.url });
+  if (kind === "UPI" && payload.upiPayload !== undefined)
+    return JSON.stringify({ upiPayload: payload.upiPayload });
+  throw new HttpError(
+    400,
+    `Payload does not match QR kind ${kind}`,
+    "PAYLOAD_KIND_MISMATCH",
+  );
 }
 
-export function analyticsWhere(qrId: string, from?: Date, to?: Date): Prisma.ScanEventWhereInput {
-  return { qrId, scannedAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } };
+export function analyticsWhere(
+  qrId: string,
+  from?: Date,
+  to?: Date,
+): Prisma.ScanEventWhereInput {
+  return {
+    qrId,
+    scannedAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) },
+  };
 }

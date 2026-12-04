@@ -12,6 +12,7 @@ enum QrKind {
   URL
   MEDIA
   UPI
+  BIO
 }
 
 enum UploadStatus {
@@ -36,10 +37,26 @@ model QrCode {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   asset          Asset?
+  bioPage        BioPage?
   scans          ScanEvent[]
 
   @@index([createdAt])
   @@index([expiresAt])
+}
+
+model BioPage {
+  id         String   @id @default(cuid())
+  qrId       String   @unique
+  pageTitle  String   @db.VarChar(120)
+  bio        String?  @db.VarChar(280)
+  avatarUrl  String?  @db.VarChar(1024)
+  themeColor String   @db.VarChar(7)
+  links      Json
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  qr         QrCode   @relation(fields: [qrId], references: [id], onDelete: Cascade)
+
+  @@map("bio_pages")
 }
 
 model Asset {

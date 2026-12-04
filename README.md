@@ -40,6 +40,12 @@ The repository currently contains the shared TypeScript/Express API and a respon
 - The web studio uses `@neon/auth` directly for email/password sign-up, sign-in, session restoration, and sign-out.
 - Auth remains separate from account-free QR creation; existing one-time management tokens continue to work.
 
+### Batch 2 input tabs
+
+- vCard creates a standard vCard 3.0 payload in the browser, including phone, email, company/role, website, and LinkedIn fields.
+- WhatsApp creates a `https://wa.me/` link with normalized country/phone digits and an optional URL-encoded message.
+- Multi-Link creates a hosted `BIO` QR backed by the `bio_pages` table. The Studio supports ordered buttons, live phone preview, optional avatar/theme color, branded slugs, and a mobile-first public viewer.
+
 ### Backend foundation
 
 - Prisma schema for QR records, assets, upload sessions, and scan events.
@@ -59,14 +65,14 @@ The repository currently contains the shared TypeScript/Express API and a respon
 ```text
 frontend/ (Vite + React + TypeScript)
    ├─ standard QR preview, jsQR stress tests, custom canvas editor
-   ├─ URL/file composer and public /q/:slug viewer
+   ├─ URL/file/vCard/WhatsApp/Multi-Link composer and public /q/:slug viewer
    └─ direct PUT upload client
 
 src/ (Express + TypeScript)
    ├─ /api/v1/qrs          QR creation, management, analytics
    ├─ /api/v1/uploads      validated upload sessions and completion
    ├─ /api/v1/upi          direct UPI normalization/rebuild
-   └─ /q/:slug             public manifest, URL fallback redirect, media content
+   └─ /q/:slug             public manifest, URL fallback redirect, media and bio viewers
 
 Neon Postgres             ─ Prisma models and scan metadata
 Neon Auth                 ─ Managed Better Auth users and sessions
@@ -138,5 +144,7 @@ Health check: `GET /health/live`.
 5. Store the one-time `manageToken` immediately; it cannot be recovered.
 
 Custom slugs are sent as `customSlug` on `POST /api/v1/qrs` and `PATCH /api/v1/qrs/:id`.
+
+Multi-Link creation uses `POST /api/v1/qrs` with `kind: "BIO"`, `pageTitle`, optional `bio`, `avatarUrl`, `themeColor`, and an ordered `links` array. The Prisma schema includes `bio_pages`; apply the normal migration command against the intended Neon branch before deploying.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for lifecycle, security boundaries, and deployment notes.

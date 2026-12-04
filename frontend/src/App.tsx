@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, PointerEvent as ReactPointerEvent } from "react";
+import type {
+  ChangeEvent,
+  CSSProperties,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
 import { PDFDocument, rgb } from "pdf-lib";
 import { authClient } from "./auth";
+import { buildVCard, buildWhatsAppLink, type VCardFields } from "./formats";
 
 const API_BASE = (
   import.meta.env.VITE_API_URL || "http://localhost:4000"
 ).replace(/\/$/, "");
 const ACCEPTED_MEDIA = ".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt";
 
-type Mode = "URL" | "MEDIA";
+type Mode = "URL" | "MEDIA" | "VCARD" | "WHATSAPP" | "BIO";
 type CtaTemplate =
   | "NONE"
   | "SCAN_ME"
@@ -32,7 +37,7 @@ type CreateResult = {
   title: string | null;
   publicUrl: string | null;
   qrCodeText: string;
-  manageToken: string;
+  manageToken?: string;
 };
 type UploadPlan = {
   uploadId: string;
@@ -46,6 +51,13 @@ type Manifest = {
   url?: string;
   text?: string;
   media?: { url: string; mimeType: string; filename: string; bytes: number };
+  bio?: {
+    pageTitle: string;
+    bio: string | null;
+    avatarUrl: string | null;
+    themeColor: string;
+    links: Array<{ id?: string; label: string; url: string }>;
+  };
   privacy?: {
     pinProtected: boolean;
     maxScans: number | null;
@@ -56,6 +68,7 @@ type Manifest = {
 type Offset = { x: number; y: number };
 type Matrix = { size: number; data: Uint8Array };
 type AuthUser = { id: string; email: string; name?: string | null };
+type BioLinkDraft = { id: string; label: string; url: string };
 
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, string> = {
@@ -1080,12 +1093,17 @@ function Viewer({ slug }: { slug: string }) {
       <div className="viewer-card viewer-content">
         <Brand compact />
         <span className="eyebrow">Quarry viewer</span>
-        <h1>
-          {manifest.title ||
-            (manifest.kind === "MEDIA"
-              ? manifest.media?.filename
-              : "Shared QR")}
-        </h1>
+        {manifest.kind !== "BIO" && (
+          <h1>
+            {manifest.title ||
+              (manifest.kind === "MEDIA"
+                ? manifest.media?.filename
+                : "Shared QR")}
+          </h1>
+        )}
+        {manifest.kind === "BIO" && manifest.bio && (
+          <BioViewer bio={manifest.bio} />
+        )}
         {manifest.kind === "TEXT" && (
           <p className="viewer-text">{manifest.text}</p>
         )}
@@ -1141,6 +1159,92 @@ function MediaPreview({ media }: { media: NonNullable<Manifest["media"]> }) {
   );
 }
 
+function BioMobilePreview({
+  pageTitle,
+  bio,
+  themeColor,
+  links,
+  avatarUrl,
+}: {
+  pageTitle: string;
+  bio: string;
+  themeColor: string;
+  links: BioLinkDraft[];
+  avatarUrl?: string;
+}) {
+  return (
+    <div className="bio-preview-shell">
+      <div className="bio-preview-phone">
+        <div className="bio-preview-notch" />
+        <div
+          className="bio-preview-screen"
+          style={{ "--bio-color": themeColor } as CSSProperties}
+        >
+          {avatarUrl ? (
+            <img className="bio-avatar" src={avatarUrl} alt="" />
+          ) : (
+            <div className="bio-avatar bio-avatar-fallback">Q</div>
+          )}
+          <strong>{pageTitle || "Your bio page"}</strong>
+          <p>{bio || "A short introduction for the people you meet."}</p>
+          <div className="bio-link-stack">
+            {links.length ? (
+              links.map((link) => (
+                <span className="bio-link-button" key={link.id}>
+                  {link.label || "Link label"}
+                </span>
+              ))
+            ) : (
+              <span className="bio-link-button bio-link-placeholder">
+                Add your first link
+              </span>
+            )}
+          </div>
+          <small>quarry</small>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BioViewer({ bio }: { bio: NonNullable<Manifest["bio"]> }) {
+  return (
+    <div
+      className="bio-viewer"
+      style={{ "--bio-color": bio.themeColor } as CSSProperties}
+    >
+      {bio.avatarUrl ? (
+        <img
+          className="bio-avatar bio-viewer-avatar"
+          src={bio.avatarUrl}
+          alt=""
+        />
+      ) : (
+        <div className="bio-avatar bio-viewer-avatar bio-avatar-fallback">
+          Q
+        </div>
+      )}
+      <h1>{bio.pageTitle}</h1>
+      {bio.bio && <p className="bio-viewer-copy">{bio.bio}</p>}
+      <div className="bio-link-stack">
+        {bio.links.map((link) => (
+          <a
+            className="bio-link-button"
+            key={link.id || link.url}
+            href={link.url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {link.label}
+            <Icon name="arrow" size={15} />
+          </a>
+        ))}
+      </div>
+      <span className="bio-viewer-brand">Made with quarry</span>
+    </div>
+  );
+}
+
 function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <a className={`brand ${compact ? "brand-compact" : ""}`} href="/">
@@ -1160,6 +1264,28 @@ function Studio() {
     text: string;
   }>();
   const [file, setFile] = useState<File>();
+  const [vcard, setVcard] = useState<VCardFields>({
+    fullName: "",
+    phone: "",
+    email: "",
+    companyRole: "",
+    website: "",
+    linkedin: "",
+  });
+  const [whatsapp, setWhatsapp] = useState({
+    countryCode: "91",
+    phone: "",
+    message: "",
+  });
+  const [bioPage, setBioPage] = useState({
+    pageTitle: "",
+    bio: "",
+    avatarUrl: "",
+    themeColor: "#8039DF",
+  });
+  const [bioLinks, setBioLinks] = useState<BioLinkDraft[]>([
+    { id: "link-1", label: "", url: "" },
+  ]);
   const [result, setResult] = useState<CreateResult>();
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
@@ -1223,14 +1349,83 @@ function Studio() {
     return () => window.clearTimeout(timer);
   }, [customSlug]);
 
-  const canCreate =
-    (mode === "URL" ? /^https?:\/\//i.test(url) : Boolean(file)) &&
-    (!customSlug || slugFeedback?.tone === "good");
-  const ctaLabel = ctaLabelFor(ctaTemplate, customCtaLabel);
-  const resultLabel = useMemo(
-    () => (result?.kind === "MEDIA" ? "Media QR" : "URL QR"),
-    [result],
+  const vcardPayload = useMemo(() => buildVCard(vcard), [vcard]);
+  const whatsappPayload = useMemo(
+    () =>
+      buildWhatsAppLink(whatsapp.countryCode, whatsapp.phone, whatsapp.message),
+    [whatsapp],
   );
+  const bioLinksValid =
+    bioLinks.length > 0 &&
+    bioLinks.every(
+      (link) => link.label.trim() && /^https?:\/\//i.test(link.url.trim()),
+    );
+  const canCreate =
+    (mode === "URL"
+      ? /^https?:\/\//i.test(url)
+      : mode === "MEDIA"
+        ? Boolean(file)
+        : mode === "VCARD"
+          ? Boolean(
+              vcard.fullName.trim() &&
+                (vcard.phone.trim() ||
+                  vcard.email.trim() ||
+                  vcard.website.trim() ||
+                  vcard.linkedin.trim()),
+            )
+          : mode === "WHATSAPP"
+            ? whatsappPayload.replace("https://wa.me/", "").split("?")[0]
+                .length >= 7
+            : Boolean(bioPage.pageTitle.trim() && bioLinksValid)) &&
+    (mode === "VCARD" ||
+      mode === "WHATSAPP" ||
+      !customSlug ||
+      slugFeedback?.tone === "good");
+  const ctaLabel = ctaLabelFor(ctaTemplate, customCtaLabel);
+  const resultLabel = useMemo(() => {
+    if (result?.kind === "MEDIA") return "Media QR";
+    if (result?.kind === "VCARD") return "vCard QR";
+    if (result?.kind === "WHATSAPP") return "WhatsApp QR";
+    if (result?.kind === "BIO") return "Multi-Link QR";
+    return "URL QR";
+  }, [result]);
+
+  function updateBioLink(id: string, field: "label" | "url", value: string) {
+    setBioLinks((current) =>
+      current.map((link) =>
+        link.id === id ? { ...link, [field]: value } : link,
+      ),
+    );
+  }
+
+  function moveBioLink(index: number, direction: -1 | 1) {
+    setBioLinks((current) => {
+      const nextIndex = index + direction;
+      if (nextIndex < 0 || nextIndex >= current.length) return current;
+      const next = [...current];
+      [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
+      return next;
+    });
+  }
+
+  function addBioLink() {
+    setBioLinks((current) => [
+      ...current,
+      { id: `link-${Date.now()}`, label: "", url: "" },
+    ]);
+  }
+
+  function removeBioLink(id: string) {
+    setBioLinks((current) => current.filter((link) => link.id !== id));
+  }
+
+  function selectMode(nextMode: Mode) {
+    setMode(nextMode);
+    setError(undefined);
+    setMessage(undefined);
+    setResult(undefined);
+    setEditorOpen(false);
+  }
 
   async function createQr() {
     if (!canCreate) return;
@@ -1240,12 +1435,41 @@ function Studio() {
     setResult(undefined);
     setEditorOpen(false);
     try {
+      if (mode === "VCARD" || mode === "WHATSAPP") {
+        const qrCodeText = mode === "VCARD" ? vcardPayload : whatsappPayload;
+        setResult({
+          id: `client-${Date.now()}`,
+          slug: "",
+          kind: mode,
+          title: title.trim() || null,
+          publicUrl: null,
+          qrCodeText,
+        });
+        setMessage(
+          `${mode === "VCARD" ? "vCard" : "WhatsApp"} QR ready. It is encoded locally in this browser.`,
+        );
+        return;
+      }
       let body: Record<string, unknown> = {
         kind: mode,
         title: title.trim() || undefined,
         customSlug: customSlug.trim() || undefined,
       };
       if (mode === "URL") body = { ...body, url: url.trim() };
+      if (mode === "BIO") {
+        body = {
+          ...body,
+          pageTitle: bioPage.pageTitle.trim(),
+          bio: bioPage.bio.trim() || undefined,
+          avatarUrl: bioPage.avatarUrl.trim() || undefined,
+          themeColor: bioPage.themeColor,
+          links: bioLinks.map(({ id, label, url: linkUrl }) => ({
+            id,
+            label: label.trim(),
+            url: linkUrl.trim(),
+          })),
+        };
+      }
       if (mode === "MEDIA" && file) {
         const plan = await apiRequest<UploadPlan>("/api/v1/uploads", {
           method: "POST",
@@ -1384,23 +1608,40 @@ function Studio() {
               <div className="mode-tabs">
                 <button
                   className={mode === "URL" ? "mode-tab active" : "mode-tab"}
-                  onClick={() => {
-                    setMode("URL");
-                    setError(undefined);
-                  }}
+                  onClick={() => selectMode("URL")}
                 >
                   <Icon name="globe" size={16} />
                   URL
                 </button>
                 <button
                   className={mode === "MEDIA" ? "mode-tab active" : "mode-tab"}
-                  onClick={() => {
-                    setMode("MEDIA");
-                    setError(undefined);
-                  }}
+                  onClick={() => selectMode("MEDIA")}
                 >
                   <Icon name="file" size={16} />
                   File
+                </button>
+                <button
+                  className={mode === "VCARD" ? "mode-tab active" : "mode-tab"}
+                  onClick={() => selectMode("VCARD")}
+                >
+                  <Icon name="scan" size={16} />
+                  vCard
+                </button>
+                <button
+                  className={
+                    mode === "WHATSAPP" ? "mode-tab active" : "mode-tab"
+                  }
+                  onClick={() => selectMode("WHATSAPP")}
+                >
+                  <Icon name="spark" size={16} />
+                  WhatsApp
+                </button>
+                <button
+                  className={mode === "BIO" ? "mode-tab active" : "mode-tab"}
+                  onClick={() => selectMode("BIO")}
+                >
+                  <Icon name="grid" size={16} />
+                  Multi-Link
                 </button>
               </div>
               {mode === "URL" ? (
@@ -1417,7 +1658,7 @@ function Studio() {
                     Quarry creates a clean redirect URL you can update later.
                   </small>
                 </label>
-              ) : (
+              ) : mode === "MEDIA" ? (
                 <label className="drop-zone">
                   <input
                     type="file"
@@ -1435,6 +1676,302 @@ function Studio() {
                   </small>
                   <span className="drop-link">Choose file</span>
                 </label>
+              ) : mode === "VCARD" ? (
+                <div className="source-fields">
+                  <label className="field">
+                    <span>Full name</span>
+                    <input
+                      value={vcard.fullName}
+                      onChange={(event) =>
+                        setVcard((current) => ({
+                          ...current,
+                          fullName: event.target.value,
+                        }))
+                      }
+                      placeholder="Ada Lovelace"
+                      autoComplete="name"
+                    />
+                  </label>
+                  <div className="field-grid">
+                    <label className="field">
+                      <span>Phone</span>
+                      <input
+                        value={vcard.phone}
+                        onChange={(event) =>
+                          setVcard((current) => ({
+                            ...current,
+                            phone: event.target.value,
+                          }))
+                        }
+                        placeholder="+91 98765 43210"
+                        type="tel"
+                        autoComplete="tel"
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Email</span>
+                      <input
+                        value={vcard.email}
+                        onChange={(event) =>
+                          setVcard((current) => ({
+                            ...current,
+                            email: event.target.value,
+                          }))
+                        }
+                        placeholder="hello@example.com"
+                        type="email"
+                        autoComplete="email"
+                      />
+                    </label>
+                  </div>
+                  <label className="field">
+                    <span>
+                      Company / role <em>optional</em>
+                    </span>
+                    <input
+                      value={vcard.companyRole}
+                      onChange={(event) =>
+                        setVcard((current) => ({
+                          ...current,
+                          companyRole: event.target.value,
+                        }))
+                      }
+                      placeholder="Quarry, Founder"
+                    />
+                  </label>
+                  <div className="field-grid">
+                    <label className="field">
+                      <span>
+                        Website <em>optional</em>
+                      </span>
+                      <input
+                        value={vcard.website}
+                        onChange={(event) =>
+                          setVcard((current) => ({
+                            ...current,
+                            website: event.target.value,
+                          }))
+                        }
+                        placeholder="https://example.com"
+                        type="url"
+                      />
+                    </label>
+                    <label className="field">
+                      <span>
+                        LinkedIn <em>optional</em>
+                      </span>
+                      <input
+                        value={vcard.linkedin}
+                        onChange={(event) =>
+                          setVcard((current) => ({
+                            ...current,
+                            linkedin: event.target.value,
+                          }))
+                        }
+                        placeholder="https://linkedin.com/in/you"
+                        type="url"
+                      />
+                    </label>
+                  </div>
+                  <small className="field-note">
+                    Encodes a standard vCard 3.0 contact card locally for native
+                    Save to Contacts prompts.
+                  </small>
+                </div>
+              ) : mode === "WHATSAPP" ? (
+                <div className="source-fields">
+                  <div className="field-grid whatsapp-grid">
+                    <label className="field">
+                      <span>Country code</span>
+                      <input
+                        value={whatsapp.countryCode}
+                        onChange={(event) =>
+                          setWhatsapp((current) => ({
+                            ...current,
+                            countryCode: event.target.value,
+                          }))
+                        }
+                        placeholder="91"
+                        inputMode="tel"
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Phone number</span>
+                      <input
+                        value={whatsapp.phone}
+                        onChange={(event) =>
+                          setWhatsapp((current) => ({
+                            ...current,
+                            phone: event.target.value,
+                          }))
+                        }
+                        placeholder="98765 43210"
+                        type="tel"
+                        inputMode="tel"
+                      />
+                    </label>
+                  </div>
+                  <label className="field">
+                    <span>
+                      Pre-filled message <em>optional</em>
+                    </span>
+                    <textarea
+                      value={whatsapp.message}
+                      onChange={(event) =>
+                        setWhatsapp((current) => ({
+                          ...current,
+                          message: event.target.value,
+                        }))
+                      }
+                      placeholder="Hello! I found you through Quarry."
+                      rows={4}
+                      maxLength={1000}
+                    />
+                  </label>
+                  <div className="payload-preview">
+                    <span>Live link preview</span>
+                    <code>{whatsappPayload}</code>
+                  </div>
+                </div>
+              ) : (
+                <div className="source-fields bio-editor">
+                  <label className="field">
+                    <span>Page title</span>
+                    <input
+                      value={bioPage.pageTitle}
+                      onChange={(event) =>
+                        setBioPage((current) => ({
+                          ...current,
+                          pageTitle: event.target.value,
+                        }))
+                      }
+                      placeholder="Mohan Web"
+                      maxLength={120}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>
+                      Short bio <em>optional</em>
+                    </span>
+                    <textarea
+                      value={bioPage.bio}
+                      onChange={(event) =>
+                        setBioPage((current) => ({
+                          ...current,
+                          bio: event.target.value,
+                        }))
+                      }
+                      placeholder="Designer, builder, and occasional writer."
+                      rows={3}
+                      maxLength={280}
+                    />
+                  </label>
+                  <div className="field-grid">
+                    <label className="field">
+                      <span>
+                        Avatar URL <em>optional</em>
+                      </span>
+                      <input
+                        value={bioPage.avatarUrl}
+                        onChange={(event) =>
+                          setBioPage((current) => ({
+                            ...current,
+                            avatarUrl: event.target.value,
+                          }))
+                        }
+                        placeholder="https://..."
+                        type="url"
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Theme color</span>
+                      <input
+                        className="color-input"
+                        value={bioPage.themeColor}
+                        onChange={(event) =>
+                          setBioPage((current) => ({
+                            ...current,
+                            themeColor: event.target.value,
+                          }))
+                        }
+                        type="color"
+                        aria-label="Bio page theme color"
+                      />
+                    </label>
+                  </div>
+                  <div className="bio-links-heading">
+                    <div>
+                      <span>Links and buttons</span>
+                      <small>Keep them short and easy to tap.</small>
+                    </div>
+                    <button
+                      className="button button-secondary compact-button"
+                      type="button"
+                      onClick={addBioLink}
+                    >
+                      <Icon name="plus" size={15} /> Add link
+                    </button>
+                  </div>
+                  <div className="bio-link-editor-list">
+                    {bioLinks.map((link, index) => (
+                      <div className="bio-link-editor" key={link.id}>
+                        <div className="bio-link-editor-fields">
+                          <input
+                            value={link.label}
+                            onChange={(event) =>
+                              updateBioLink(
+                                link.id,
+                                "label",
+                                event.target.value,
+                              )
+                            }
+                            placeholder="Button label"
+                            aria-label={`Link ${index + 1} label`}
+                            maxLength={80}
+                          />
+                          <input
+                            value={link.url}
+                            onChange={(event) =>
+                              updateBioLink(link.id, "url", event.target.value)
+                            }
+                            placeholder="https://example.com"
+                            aria-label={`Link ${index + 1} URL`}
+                            type="url"
+                          />
+                        </div>
+                        <div className="bio-link-editor-actions">
+                          <button
+                            className="icon-button"
+                            type="button"
+                            onClick={() => moveBioLink(index, -1)}
+                            disabled={index === 0}
+                            aria-label={`Move link ${index + 1} up`}
+                          >
+                            <Icon name="chevron" size={15} />
+                          </button>
+                          <button
+                            className="icon-button"
+                            type="button"
+                            onClick={() => moveBioLink(index, 1)}
+                            disabled={index === bioLinks.length - 1}
+                            aria-label={`Move link ${index + 1} down`}
+                          >
+                            <Icon name="chevron" size={15} />
+                          </button>
+                          <button
+                            className="icon-button danger-button"
+                            type="button"
+                            onClick={() => removeBioLink(link.id)}
+                            disabled={bioLinks.length === 1}
+                            aria-label={`Remove link ${index + 1}`}
+                          >
+                            <Icon name="x" size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
               <label className="field">
                 <span>
@@ -1444,32 +1981,42 @@ function Studio() {
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
                   placeholder={
-                    mode === "URL" ? "Campaign landing page" : "Project brief"
+                    mode === "URL"
+                      ? "Campaign landing page"
+                      : mode === "MEDIA"
+                        ? "Project brief"
+                        : mode === "BIO"
+                          ? "Creator profile"
+                          : mode === "VCARD"
+                            ? "Contact card"
+                            : "WhatsApp contact"
                   }
                   maxLength={120}
                 />
               </label>
-              <label className="field slug-field">
-                <span>
-                  Custom branded slug <em>optional</em>
-                </span>
-                <div className="slug-input">
-                  <span>quarry.app/q/</span>
-                  <input
-                    value={customSlug}
-                    onChange={(event) =>
-                      setCustomSlug(event.target.value.toLowerCase())
-                    }
-                    placeholder="your-brand"
-                    maxLength={40}
-                  />
-                </div>
-                {slugFeedback && (
-                  <small className={`slug-feedback ${slugFeedback.tone}`}>
-                    {slugFeedback.text}
-                  </small>
-                )}
-              </label>
+              {mode !== "VCARD" && mode !== "WHATSAPP" && (
+                <label className="field slug-field">
+                  <span>
+                    Custom branded slug <em>optional</em>
+                  </span>
+                  <div className="slug-input">
+                    <span>quarry.app/q/</span>
+                    <input
+                      value={customSlug}
+                      onChange={(event) =>
+                        setCustomSlug(event.target.value.toLowerCase())
+                      }
+                      placeholder="your-brand"
+                      maxLength={40}
+                    />
+                  </div>
+                  {slugFeedback && (
+                    <small className={`slug-feedback ${slugFeedback.tone}`}>
+                      {slugFeedback.text}
+                    </small>
+                  )}
+                </label>
+              )}
               <div className="composer-footer">
                 <div className="privacy-inline">
                   <Icon name="lock" size={15} />
@@ -1519,7 +2066,17 @@ function Studio() {
                 <>
                   <div className="result-summary">
                     <div className="result-icon">
-                      <Icon name={result.kind === "MEDIA" ? "file" : "globe"} />
+                      <Icon
+                        name={
+                          result.kind === "MEDIA"
+                            ? "file"
+                            : result.kind === "BIO"
+                              ? "grid"
+                              : result.kind === "VCARD"
+                                ? "scan"
+                                : "globe"
+                        }
+                      />
                     </div>
                     <div>
                       <strong>{resultLabel}</strong>
@@ -1569,6 +2126,20 @@ function Studio() {
                     />
                   )}
                 </>
+              ) : mode === "BIO" ? (
+                <div className="bio-editor-preview">
+                  <div className="bio-preview-heading">
+                    <span className="eyebrow">Mobile preview</span>
+                    <small>Updates as you build</small>
+                  </div>
+                  <BioMobilePreview
+                    pageTitle={bioPage.pageTitle}
+                    bio={bioPage.bio}
+                    themeColor={bioPage.themeColor}
+                    avatarUrl={bioPage.avatarUrl}
+                    links={bioLinks}
+                  />
+                </div>
               ) : (
                 <div className="empty-craft">
                   <div className="empty-craft-icon">
@@ -1645,25 +2216,35 @@ function Studio() {
                       <Icon name="copy" size={16} />
                       Copy link
                     </button>
-                    <a
-                      className="button button-primary"
-                      href={`/q/${result.slug}`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Open viewer <Icon name="arrow" size={16} />
-                    </a>
+                    {result.publicUrl ? (
+                      <a
+                        className="button button-primary"
+                        href={`/q/${result.slug}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open viewer <Icon name="arrow" size={16} />
+                      </a>
+                    ) : (
+                      <span className="preview-local-note">
+                        Encoded locally
+                      </span>
+                    )}
                   </div>
-                  <div className="token-note">
-                    <Icon name="lock" size={14} />
-                    <span>
-                      <strong>One-time management token</strong>
-                      <code>{result.manageToken}</code>
-                      <button onClick={() => copyValue(result.manageToken)}>
-                        Copy token
-                      </button>
-                    </span>
-                  </div>
+                  {result.manageToken && (
+                    <div className="token-note">
+                      <Icon name="lock" size={14} />
+                      <span>
+                        <strong>One-time management token</strong>
+                        <code>{result.manageToken}</code>
+                        <button
+                          onClick={() => copyValue(result.manageToken || "")}
+                        >
+                          Copy token
+                        </button>
+                      </span>
+                    </div>
+                  )}
                 </>
               )}
             </aside>

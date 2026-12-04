@@ -32,6 +32,16 @@ The QR contains only the public URL. The viewer endpoint checks disabled/expiry/
 
 UPI never becomes a Quarry redirect. The API validates the payload, optionally locks `am` and `tn`, and returns a canonical raw `upi://pay?...` string. The final QR renderer on web or mobile encodes that string directly. No hosted controls or analytics are applied to UPI records.
 
+### Client-side contact and messaging pipelines
+
+The vCard tab emits a standard vCard 3.0 payload directly in the browser so native camera apps can offer a Save to Contacts action. The WhatsApp tab emits a normalized `https://wa.me/<number>` URL with an optional encoded message. These formats do not create database rows or hosted redirects; their QR payloads remain local to the Studio.
+
+### Multi-Link bio pipeline
+
+`Studio -> POST /api/v1/qrs (kind: BIO) -> QrCode + bio_pages -> /q/:slug manifest -> mobile-first bio viewer`
+
+Bio pages store the title, short bio, optional avatar URL, theme color, and an ordered JSON link array in `bio_pages`. The QR still encodes the stable Quarry viewer URL, so branded slugs and future page updates remain possible without reprinting. The public viewer reuses the same privacy, expiry, scan-limit, and analytics boundary as other hosted QR kinds.
+
 ## Identity boundary
 
 Neon Managed Better Auth is an optional identity layer for the web studio. The Vite client calls `@neon/auth` for email/password sign-up, sign-in, session restoration, and sign-out. QR creation remains account-free and continues to use one-time management tokens, so enabling Auth does not invalidate existing printed codes or management flows. Production deployments must register their frontend origin as a Neon Auth trusted domain.
