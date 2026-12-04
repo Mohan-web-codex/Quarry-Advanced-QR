@@ -1,0 +1,86 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum QrKind {
+  TEXT
+  URL
+  MEDIA
+  UPI
+}
+
+enum UploadStatus {
+  PENDING
+  READY
+  FAILED
+  EXPIRED
+}
+
+model QrCode {
+  id             String       @id @default(cuid())
+  slug           String       @unique @db.VarChar(32)
+  kind           QrKind
+  title          String?      @db.VarChar(120)
+  payload        String       @db.Text
+  manageTokenHash String      @db.VarChar(128)
+  pinHash        String?      @db.VarChar(256)
+  expiresAt      DateTime?
+  maxScans       Int?
+  scanCount      Int          @default(0)
+  disabledAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  asset          Asset?
+  scans          ScanEvent[]
+
+  @@index([createdAt])
+  @@index([expiresAt])
+}
+
+model Asset {
+  id           String   @id @default(cuid())
+  qrId         String   @unique
+  storageKey   String   @db.VarChar(512)
+  originalName String   @db.VarChar(255)
+  mimeType     String   @db.VarChar(120)
+  byteSize     Int
+  sha256       String?  @db.VarChar(64)
+  createdAt    DateTime @default(now())
+  qr           QrCode   @relation(fields: [qrId], references: [id], onDelete: Cascade)
+}
+
+model UploadSession {
+  id             String       @id @db.VarChar(64)
+  storageKey     String       @unique @db.VarChar(512)
+  originalName   String       @db.VarChar(255)
+  mimeType       String       @db.VarChar(120)
+  expectedBytes  Int
+  status         UploadStatus @default(PENDING)
+  uploadedBytes  Int?
+  sha256         String?      @db.VarChar(64)
+  claimedAt      DateTime?
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+
+  @@index([expiresAt])
+  @@index([status])
+}
+
+model ScanEvent {
+  id         String   @id @default(cuid())
+  qrId       String
+  scannedAt  DateTime @default(now())
+  ipHash     String?  @db.VarChar(64)
+  userAgent  String?  @db.VarChar(512)
+  platform   String?  @db.VarChar(32)
+  city       String?  @db.VarChar(120)
+  country    String?  @db.VarChar(2)
+  qr         QrCode   @relation(fields: [qrId], references: [id], onDelete: Cascade)
+
+  @@index([qrId, scannedAt])
+}

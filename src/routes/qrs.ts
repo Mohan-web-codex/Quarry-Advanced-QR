@@ -1,0 +1,187 @@
+import { Router } from "express";
+import type { Prisma } from "@prisma/client";
+import { prisma } from "../db.js";
+import { createViewToken, hashSecret, randomToken } from "../lib/security.js";
+import { buildUpiPayload, parseUpiPayload } from "../lib/upi.js";
+import { analyticsWhere, payloadFor, publicUrl, qrText } from "../lib/qr-service.js";
+import { createQrSchema, analyticsQuerySchema, updateQrSchema } from "../lib/validation.js";
+import { requireManager } from "../middleware/auth.js";
+import { HttpError } from "../middleware/errors.js";
+import type { CreateQrInput } from "../lib/validation.js";
+
+export const qrsRouter = Router();
+
+function baseResponse(qr: { id: string; slug: string; kind: string; title: string | null; createdAt: Date; updatedAt: Date }) {
+  const isUpi = qr.kind === "UPI";
+  return {
+    id: qr.id,
+    slug: qr.slug,
+    kind: qr.kind,
+    title: qr.title,
+    publicUrl: isUpi ? null : publicUrl(qr.slug),
+    createdAt: qr.createdAt,
+    updatedAt: qr.updatedAt
+  };
+}
+
+async function uniqueSlug(): Promise<string> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const slug = randomToken(8);
+    if (!(await prisma.qrCode.findUnique({ where: { slug }, select: { id: true } }))) return slug;
+  }
+  throw new HttpError(503, "Could not allocate a public QR slug", "SLUG_ALLOCATION_FAILED");
+}
+
+function payloadAndKind(input: CreateQrInput): { payload: string; assetUploadId?: string } {
+  if (input.kind === "TEXT") return { payload: JSON.stringify({ text: input.text }) };
+  if (input.kind === "URL") return { payload: JSON.stringify({ url: input.url }) };
+  if (input.kind === "MEDIA") return { payload: JSON.stringify({}), assetUploadId: input.uploadId };
+  return { payload: JSON.stringify({ upiPayload: buildUpiPayload(parseUpiPayload(input.payload), input.lockAmount, input.lockNote) }) };
+}
+
+qrsRouter.post("/", async (req, res) => {
+  const input = createQrSchema.parse(req.body);
+  if (input.kind === "UPI" && (input.expiresAt || input.maxScans)) {
+    throw new HttpError(400, "Expiry and scan limits are not available for direct UPI QRs", "UPI_CONTROLS_NOT_ALLOWED");
+  }
+
+  const slug = await uniqueSlug();
+  const manageToken = randomToken(32);
+  const manageTokenHash = await hashSecret(manageToken);
+  const pinHash = "pin" in input && input.pin ? await hashSecret(input.pin) : null;
+  const { payload, assetUploadId } = payloadAndKind(input);
+
+  const qr = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const created = await tx.qrCode.create({
+      data: {
+        slug,
+        kind: input.kind,
+        title: input.title ?? null,
+        payload,
+        manageTokenHash,
+        pinHash,
+        expiresAt: input.expiresAt ?? null,
+        maxScans: input.kind === "UPI" ? null : (input.maxScans ?? null)
+      }
+    });
+
+    if (assetUploadId) {
+      const upload = await tx.uploadSession.findUnique({ where: { id: assetUploadId } });
+      if (!upload || upload.status !== "READY" || upload.claimedAt || upload.expiresAt.getTime() <= Date.now()) {
+        throw new HttpError(409, "Upload is not ready or has already been claimed", "UPLOAD_NOT_READY");
+      }
+      const claimed = await tx.uploadSession.updateMany({ where: { id: upload.id, status: "READY", claimedAt: null }, data: { claimedAt: new Date() } });
+      if (claimed.count !== 1) throw new HttpError(409, "Upload has already been claimed", "UPLOAD_ALREADY_CLAIMED");
+      await tx.asset.create({
+        data: {
+          qrId: created.id,
+          storageKey: upload.storageKey,
+          originalName: upload.originalName,
+          mimeType: upload.mimeType,
+          byteSize: upload.uploadedBytes ?? upload.expectedBytes,
+          sha256: upload.sha256
+        }
+      });
+    }
+    return created;
+  });
+
+  res.status(201).json({
+    ...baseResponse(qr),
+    qrCodeText: qrText({ ...qr, payload } as typeof qr),
+    manageToken,
+    warning: "Save the management token now. It cannot be recovered because Quarry has no login account.",
+    viewToken: qr.pinHash ? createViewToken(qr.id, qr.slug) : undefined
+  });
+});
+
+qrsRouter.get("/:id", requireManager, async (req, res) => {
+  const qr = await prisma.qrCode.findUnique({ where: { id: String(req.params.id) } });
+  if (!qr) throw new HttpError(404, "QR code not found", "QR_NOT_FOUND");
+  const asset = await prisma.asset.findUnique({ where: { qrId: qr.id } });
+  const payload = JSON.parse(qr.payload) as Record<string, unknown>;
+  res.json({
+    ...baseResponse(qr),
+    qrCodeText: qrText(qr),
+    payload,
+    controls: { expiresAt: qr.expiresAt, maxScans: qr.maxScans, scanCount: qr.scanCount, disabled: Boolean(qr.disabledAt), pinProtected: Boolean(qr.pinHash) },
+    asset: asset ? { filename: asset.originalName, mimeType: asset.mimeType, bytes: asset.byteSize, sha256: asset.sha256 } : null
+  });
+});
+
+qrsRouter.patch("/:id", requireManager, async (req, res) => {
+  const input = updateQrSchema.parse(req.body);
+  const existing = await prisma.qrCode.findUnique({ where: { id: String(req.params.id) }, include: { asset: true } });
+  if (!existing) throw new HttpError(404, "QR code not found", "QR_NOT_FOUND");
+
+  if (existing.kind === "UPI") {
+    const unsupported = Object.keys(input).filter((key) => !["title", "disabled"].includes(key));
+    if (unsupported.length > 0) throw new HttpError(400, "Direct UPI QRs cannot be dynamically changed", "UPI_DYNAMIC_UPDATE_BLOCKED");
+  }
+
+  if (input.maxScans !== undefined && input.maxScans !== null && input.maxScans < existing.scanCount) {
+    throw new HttpError(400, "maxScans cannot be lower than the current scan count", "SCAN_LIMIT_TOO_LOW");
+  }
+  const pinHash = input.pin === undefined ? undefined : (input.pin === null ? null : await hashSecret(input.pin));
+  const nextPayload = existing.kind === "TEXT" && input.text !== undefined
+    ? payloadFor("TEXT", { text: input.text })
+    : existing.kind === "URL" && input.url !== undefined
+      ? payloadFor("URL", { url: input.url })
+      : undefined;
+
+  if ((input.text !== undefined && existing.kind !== "TEXT") || (input.url !== undefined && existing.kind !== "URL")) {
+    throw new HttpError(400, "Payload field does not match QR kind", "PAYLOAD_KIND_MISMATCH");
+  }
+  if (input.uploadId !== undefined && existing.kind !== "MEDIA") throw new HttpError(400, "Only media QRs can swap an upload", "MEDIA_UPLOAD_MISMATCH");
+
+  const updated = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    let assetUpdate: { storageKey: string; originalName: string; mimeType: string; byteSize: number; sha256: string | null } | undefined;
+    if (input.uploadId) {
+      const upload = await tx.uploadSession.findUnique({ where: { id: input.uploadId } });
+      if (!upload || upload.status !== "READY" || upload.claimedAt || upload.expiresAt.getTime() <= Date.now()) {
+        throw new HttpError(409, "Replacement upload is not ready or has already been claimed", "UPLOAD_NOT_READY");
+      }
+      const claimed = await tx.uploadSession.updateMany({ where: { id: upload.id, status: "READY", claimedAt: null }, data: { claimedAt: new Date() } });
+      if (claimed.count !== 1) throw new HttpError(409, "Replacement upload has already been claimed", "UPLOAD_ALREADY_CLAIMED");
+      assetUpdate = { storageKey: upload.storageKey, originalName: upload.originalName, mimeType: upload.mimeType, byteSize: upload.uploadedBytes ?? upload.expectedBytes, sha256: upload.sha256 };
+    }
+
+    const saved = await tx.qrCode.update({
+      where: { id: existing.id },
+      data: {
+        title: input.title,
+        payload: nextPayload,
+        expiresAt: input.expiresAt,
+        maxScans: input.maxScans,
+        pinHash,
+        disabledAt: input.disabled === undefined ? undefined : (input.disabled ? new Date() : null)
+      },
+      include: { asset: true }
+    });
+
+    if (assetUpdate) {
+      await tx.asset.upsert({ where: { qrId: existing.id }, create: { qrId: existing.id, ...assetUpdate }, update: assetUpdate });
+      return tx.qrCode.findUniqueOrThrow({ where: { id: existing.id }, include: { asset: true } });
+    }
+    return saved;
+  });
+
+  res.json({ ...baseResponse(updated), qrCodeText: qrText(updated), controls: { expiresAt: updated.expiresAt, maxScans: updated.maxScans, scanCount: updated.scanCount, disabled: Boolean(updated.disabledAt), pinProtected: Boolean(updated.pinHash) } });
+});
+
+qrsRouter.get("/:id/analytics", requireManager, async (req, res) => {
+  const qr = await prisma.qrCode.findUnique({ where: { id: String(req.params.id) }, select: { id: true, kind: true } });
+  if (!qr) throw new HttpError(404, "QR code not found", "QR_NOT_FOUND");
+  if (qr.kind === "UPI") throw new HttpError(400, "Analytics are disabled for direct UPI QRs", "UPI_ANALYTICS_BLOCKED");
+  const range = analyticsQuerySchema.parse(req.query);
+  const events = await prisma.scanEvent.findMany({ where: analyticsWhere(qr.id, range.from, range.to), select: { ipHash: true, platform: true, scannedAt: true }, orderBy: { scannedAt: "desc" }, take: 100_000 });
+  const byPlatform: Record<string, number> = {};
+  const byDay: Record<string, number> = {};
+  for (const event of events) {
+    const platform = event.platform ?? "unknown";
+    byPlatform[platform] = (byPlatform[platform] ?? 0) + 1;
+    const day = event.scannedAt.toISOString().slice(0, 10);
+    byDay[day] = (byDay[day] ?? 0) + 1;
+  }
+  res.json({ totalScans: events.length, uniqueScans: new Set(events.map((event) => event.ipHash).filter(Boolean)).size, byPlatform, byDay });
+});

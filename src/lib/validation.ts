@@ -1,0 +1,38 @@
+import { z } from "zod";
+import { upiPayloadSchema } from "./upi.js";
+
+const safeTitle = z.string().trim().min(1).max(120).optional();
+const expiry = z.coerce.date().refine((value) => value.getTime() > Date.now(), "expiresAt must be in the future").optional();
+
+export const createQrSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("TEXT"), title: safeTitle, text: z.string().min(1).max(200_000), expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional(), pin: z.string().regex(/^\d{4,12}$/).optional() }),
+  z.object({ kind: z.literal("URL"), title: safeTitle, url: z.string().url().refine((value) => ["http:", "https:"].includes(new URL(value).protocol), "Only http(s) URLs are allowed"), expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional(), pin: z.string().regex(/^\d{4,12}$/).optional() }),
+  z.object({ kind: z.literal("MEDIA"), title: safeTitle, uploadId: z.string().min(16).max(64), expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional(), pin: z.string().regex(/^\d{4,12}$/).optional() }),
+  z.object({ kind: z.literal("UPI"), title: safeTitle, ...upiPayloadSchema.shape, expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional() })
+]);
+
+export const updateQrSchema = z.object({
+  title: safeTitle,
+  text: z.string().min(1).max(200_000).optional(),
+  url: z.string().url().refine((value) => ["http:", "https:"].includes(new URL(value).protocol), "Only http(s) URLs are allowed").optional(),
+  uploadId: z.string().min(16).max(64).optional(),
+  expiresAt: z.coerce.date().refine((value) => value.getTime() > Date.now(), "expiresAt must be in the future").nullable().optional(),
+  maxScans: z.number().int().positive().max(10_000_000).nullable().optional(),
+  pin: z.string().regex(/^\d{4,12}$/).nullable().optional(),
+  disabled: z.boolean().optional()
+}).strict();
+
+export const uploadCreateSchema = z.object({
+  filename: z.string().trim().min(1).max(255).refine((value) => !/[\\/\0]/.test(value), "filename contains invalid characters"),
+  mimeType: z.string().trim().min(3).max(120),
+  bytes: z.number().int().positive()
+});
+
+export const unlockSchema = z.object({ pin: z.string().regex(/^\d{4,12}$/) });
+
+export const analyticsQuerySchema = z.object({
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional()
+});
+
+export type CreateQrInput = z.infer<typeof createQrSchema>;
