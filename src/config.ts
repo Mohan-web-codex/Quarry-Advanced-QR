@@ -22,6 +22,7 @@ if (!environment.STORAGE_ACCESS_KEY_ID && environment.AWS_ACCESS_KEY_ID) environ
 if (!environment.STORAGE_SECRET_ACCESS_KEY && environment.AWS_SECRET_ACCESS_KEY) environment.STORAGE_SECRET_ACCESS_KEY = environment.AWS_SECRET_ACCESS_KEY;
 if (!environment.STORAGE_REGION && environment.AWS_REGION) environment.STORAGE_REGION = environment.AWS_REGION;
 if (!environment.STORAGE_BUCKET && environment.S3_BUCKET_NAME) environment.STORAGE_BUCKET = environment.S3_BUCKET_NAME;
+if (!environment.STORAGE_BUCKET && environment.STORAGE_DRIVER === "s3") environment.STORAGE_BUCKET = "quarry-media";
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),

@@ -291,6 +291,62 @@ qrsRouter.post("/bulk", requireOwnerOrApiKey, bulkJobLimiter, async (req, res) =
   });
 });
 
+qrsRouter.get("/analytics/summary", requireOwnerOrApiKey, async (req, res) => {
+  const qrs = await prisma.qrCode.findMany({
+    where: { userId: req.owner!.userId, kind: { not: "UPI" } },
+    orderBy: { scanCount: "desc" },
+    select: {
+      id: true,
+      slug: true,
+      kind: true,
+      title: true,
+      scanCount: true,
+      createdAt: true,
+      disabledAt: true,
+      folder: { select: { id: true, name: true, color: true } },
+    },
+  });
+  const qrIds = qrs.map((q) => q.id);
+  const events =
+    qrIds.length > 0
+      ? await prisma.scanEvent.findMany({
+          where: { qrId: { in: qrIds } },
+          select: { ipHash: true, platform: true, scannedAt: true },
+          orderBy: { scannedAt: "desc" },
+          take: 100_000,
+        })
+      : [];
+
+  const byPlatform: Record<string, number> = {};
+  const byDay: Record<string, number> = {};
+  for (const event of events) {
+    const platform = event.platform ?? "unknown";
+    byPlatform[platform] = (byPlatform[platform] ?? 0) + 1;
+    const day = event.scannedAt.toISOString().slice(0, 10);
+    byDay[day] = (byDay[day] ?? 0) + 1;
+  }
+
+  res.json({
+    totalQrs: qrs.length,
+    totalScans: qrs.reduce((sum, q) => sum + q.scanCount, 0),
+    loggedEvents: events.length,
+    uniqueScans: new Set(events.map((e) => e.ipHash).filter(Boolean)).size,
+    byPlatform,
+    byDay,
+    topQrs: qrs.slice(0, 10).map((q) => ({
+      id: q.id,
+      slug: q.slug,
+      kind: q.kind,
+      title: q.title,
+      publicUrl: publicUrl(q.slug),
+      scanCount: q.scanCount,
+      disabled: Boolean(q.disabledAt),
+      folder: q.folder,
+      createdAt: q.createdAt,
+    })),
+  });
+});
+
 qrsRouter.get("/", requireOwnerOrApiKey, async (req, res) => {
   const folderParam = typeof req.query.folderId === "string" ? req.query.folderId.trim() : "";
   const folderFilter =
@@ -312,6 +368,7 @@ qrsRouter.get("/", requireOwnerOrApiKey, async (req, res) => {
       maxScans: qr.maxScans,
       expiresAt: qr.expiresAt,
       disabled: Boolean(qr.disabledAt),
+      pinProtected: Boolean(qr.pinHash),
       defaultUrl: parsedPayload?.url ?? null,
       folderId: qr.folderId,
       folder: qr.folder ? { id: qr.folder.id, name: qr.folder.name, color: qr.folder.color } : null,
