@@ -1,0 +1,382 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent, PointerEvent as ReactPointerEvent } from "react";
+import QRCode from "qrcode";
+import jsQR from "jsqr";
+
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
+const ACCEPTED_MEDIA = ".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt";
+
+type Mode = "URL" | "MEDIA";
+type CreateResult = {
+  id: string;
+  slug: string;
+  kind: string;
+  title: string | null;
+  publicUrl: string | null;
+  qrCodeText: string;
+  manageToken: string;
+};
+type UploadPlan = {
+  uploadId: string;
+  uploadUrl: string;
+  headers: Record<string, string>;
+};
+type Manifest = {
+  kind: string;
+  title: string | null;
+  publicUrl: string;
+  url?: string;
+  text?: string;
+  media?: { url: string; mimeType: string; filename: string; bytes: number };
+  privacy?: { pinProtected: boolean; maxScans: number | null; expiresAt: string | null };
+  scanCount: number;
+};
+type Offset = { x: number; y: number };
+type Matrix = { size: number; data: Uint8Array };
+
+function Icon({ name, size = 18 }: { name: string; size?: number }) {
+  const paths: Record<string, string> = {
+    arrow: "M5 12h13M13 6l6 6-6 6",
+    check: "m5 12 4 4L19 6",
+    chevron: "m6 9 6 6 6-6",
+    copy: "M8 8V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-2M5 8h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z",
+    download: "M12 3v12m0 0 4-4m-4 4-4-4M5 21h14",
+    file: "M6 3h8l4 4v14H6zM14 3v5h5",
+    grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+    globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0 0c2.1-2.2 3.2-5.2 3.2-9S14.1 5.2 12 3c-2.1 2.2-3.2 5.2-3.2 9S9.9 18.8 12 21ZM3 12h18",
+    image: "M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14H4zm0 11 4-4 3 3 2-2 5 5M9 8h.01",
+    lock: "M6 10V8a6 6 0 0 1 12 0v2m-13 0h14v10H5z",
+    plus: "M12 5v14M5 12h14",
+    scan: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3",
+    spark: "m12 3 1.4 5.6L19 10l-5.6 1.4L12 17l-1.4-5.6L5 10l5.6-1.4zM19 16l.6 2.4L22 19l-2.4.6L19 22l-.6-2.4L16 19l2.4-.6z",
+    upload: "M12 16V4m0 0L7 9m5-5 5 5M5 20h14",
+    x: "m6 6 12 12M18 6 6 18"
+  };
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d={paths[name] || paths.spark} />
+    </svg>
+  );
+}
+
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers || {}) }
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = data?.error?.message || "The API did not accept this request.";
+    throw new Error(message);
+  }
+  return data as T;
+}
+
+function qrMatrix(value: string): Matrix {
+  const qr = QRCode.create(value, { errorCorrectionLevel: "H" }) as unknown as { modules: Matrix };
+  return qr.modules;
+}
+
+function isFinderArea(row: number, col: number, size: number): boolean {
+  return (row <= 7 && col <= 7) || (row <= 7 && col >= size - 8) || (row >= size - 8 && col <= 7);
+}
+
+function drawFinder(ctx: CanvasRenderingContext2D, cell: number, quiet: number, x: number, y: number) {
+  const left = (quiet + x - 1) * cell;
+  const top = (quiet + y - 1) * cell;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(left, top, cell * 8, cell * 8);
+  ctx.fillStyle = "#101010";
+  ctx.fillRect((quiet + x) * cell, (quiet + y) * cell, cell * 7, cell * 7);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect((quiet + x + 1) * cell, (quiet + y + 1) * cell, cell * 5, cell * 5);
+  ctx.fillStyle = "#101010";
+  ctx.fillRect((quiet + x + 2) * cell, (quiet + y + 2) * cell, cell * 3, cell * 3);
+}
+
+function renderComposite(canvas: HTMLCanvasElement, value: string, image: HTMLImageElement | null, opacity: number, scale: number, offset: Offset, showGrid: boolean) {
+  const outputSize = 720;
+  const quiet = 4;
+  const matrix = qrMatrix(value);
+  const cell = outputSize / (matrix.size + quiet * 2);
+  const codeLeft = quiet * cell;
+  const codeSize = matrix.size * cell;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  canvas.width = outputSize;
+  canvas.height = outputSize;
+  ctx.clearRect(0, 0, outputSize, outputSize);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, outputSize, outputSize);
+
+  if (image?.complete && image.naturalWidth > 0) {
+    const cover = Math.max(codeSize / image.naturalWidth, codeSize / image.naturalHeight) * scale;
+    const width = image.naturalWidth * cover;
+    const height = image.naturalHeight * cover;
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.beginPath();
+    ctx.rect(codeLeft, codeLeft, codeSize, codeSize);
+    ctx.clip();
+    ctx.drawImage(image, codeLeft + (codeSize - width) / 2 + offset.x, codeLeft + (codeSize - height) / 2 + offset.y, width, height);
+    ctx.restore();
+  }
+
+  for (let row = 0; row < matrix.size; row += 1) {
+    for (let col = 0; col < matrix.size; col += 1) {
+      if (isFinderArea(row, col, matrix.size)) continue;
+      if (matrix.data[row * matrix.size + col]) {
+        ctx.fillStyle = "#101010";
+        ctx.fillRect((quiet + col) * cell, (quiet + row) * cell, Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+  }
+
+  drawFinder(ctx, cell, quiet, 0, 0);
+  drawFinder(ctx, cell, quiet, matrix.size - 7, 0);
+  drawFinder(ctx, cell, quiet, 0, matrix.size - 7);
+
+  if (showGrid) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(128, 57, 223, .35)";
+    ctx.lineWidth = 1;
+    for (let index = 1; index < 4; index += 1) {
+      const position = codeLeft + (codeSize * index) / 4;
+      ctx.beginPath();
+      ctx.moveTo(position, codeLeft);
+      ctx.lineTo(position, codeLeft + codeSize);
+      ctx.moveTo(codeLeft, position);
+      ctx.lineTo(codeLeft + codeSize, position);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+function scanScore(source: HTMLCanvasElement, expected?: string): number {
+  const tests = [
+    { width: source.width, filter: "none" },
+    { width: 420, filter: "brightness(.7) blur(.55px)" },
+    { width: 260, filter: "brightness(.82)" }
+  ];
+  let passed = 0;
+  for (const test of tests) {
+    const canvas = document.createElement("canvas");
+    canvas.width = test.width;
+    canvas.height = test.width;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) continue;
+    ctx.filter = test.filter;
+    ctx.drawImage(source, 0, 0, test.width, test.width);
+    ctx.filter = "none";
+    const image = ctx.getImageData(0, 0, test.width, test.width);
+    const decoded = jsQR(image.data, image.width, image.height);
+    if (decoded && (!expected || decoded.data === expected)) passed += 1;
+  }
+  return Math.round((passed / tests.length) * 100);
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function StandardQr({ value }: { value: string }) {
+  const [dataUrl, setDataUrl] = useState<string>();
+  const [score, setScore] = useState<number>();
+  useEffect(() => {
+    let active = true;
+    void QRCode.toDataURL(value, { errorCorrectionLevel: "H", margin: 4, width: 720, color: { dark: "#101010", light: "#ffffff" } }).then((url) => {
+      if (!active) return;
+      setDataUrl(url);
+      const image = new Image();
+      image.onload = () => {
+        if (!active) return;
+        const canvas = document.createElement("canvas");
+        canvas.width = 720;
+        canvas.height = 720;
+        canvas.getContext("2d")?.drawImage(image, 0, 0, 720, 720);
+        setScore(scanScore(canvas, value));
+      };
+      image.src = url;
+    });
+    return () => { active = false; };
+  }, [value]);
+  return (
+    <>
+      {dataUrl ? <img className="qr-standard" src={dataUrl} alt="Generated QR code" /> : <div className="qr-loading" aria-label="Generating QR code" />}
+      <div className="score-row"><span>Scanability</span><strong>{score ?? "—"}%</strong></div>
+      <div className="score-bar"><span style={{ width: `${score ?? 0}%` }} /></div>
+    </>
+  );
+}
+
+function ImageEditor({ value, onClose }: { value: string; onClose: () => void }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [photoName, setPhotoName] = useState("No image selected");
+  const [opacity, setOpacity] = useState(0.22);
+  const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState<Offset>({ x: 0, y: 0 });
+  const [dragStart, setDragStart] = useState<{ x: number; y: number; offset: Offset }>();
+  const [score, setScore] = useState(100);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    renderComposite(canvas, value, image, opacity, scale, offset, true);
+    setScore(scanScore(canvas, value));
+  }, [value, image, opacity, scale, offset]);
+
+  function chooseImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const next = new Image();
+      next.onload = () => setImage(next);
+      next.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+    setPhotoName(file.name);
+  }
+
+  function pointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragStart({ x: event.clientX, y: event.clientY, offset });
+  }
+
+  function pointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (!dragStart) return;
+    setOffset({ x: dragStart.offset.x + event.clientX - dragStart.x, y: dragStart.offset.y + event.clientY - dragStart.y });
+  }
+
+  function exportPng() {
+    const canvas = document.createElement("canvas");
+    renderComposite(canvas, value, image, opacity, scale, offset, false);
+    canvas.toBlob((blob) => blob && downloadBlob(blob, "quarry-custom-qr.png"), "image/png");
+  }
+
+  function exportSvg() {
+    const canvas = document.createElement("canvas");
+    renderComposite(canvas, value, image, opacity, scale, offset, false);
+    const embedded = canvas.toDataURL("image/png");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="720" viewBox="0 0 720 720"><image href="${embedded}" width="720" height="720"/></svg>`;
+    downloadBlob(new Blob([svg], { type: "image/svg+xml" }), "quarry-custom-qr.svg");
+  }
+
+  return (
+    <section className="editor-card" aria-label="Custom image QR editor">
+      <div className="panel-heading"><div><span className="eyebrow">Custom composition</span><h2>Blend an image</h2></div><button className="icon-button" onClick={onClose} aria-label="Close image editor"><Icon name="x" /></button></div>
+      <p className="muted">Your image sits behind the code. Finder patterns stay locked for reliable camera reads.</p>
+      <label className="upload-mini"><Icon name="image" /><span><strong>{photoName}</strong><small>Choose a JPG, PNG, or WebP</small></span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseImage} /></label>
+      <div className="editor-canvas-wrap">
+        <canvas ref={canvasRef} className="editor-canvas" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={() => setDragStart(undefined)} onPointerCancel={() => setDragStart(undefined)} aria-label="Drag the image inside the four by four grid" />
+      </div>
+      <div className="editor-controls">
+        <label><span>Image opacity</span><input type="range" min="0" max="0.45" step="0.01" value={opacity} onChange={(event) => setOpacity(Number(event.target.value))} /></label>
+        <label><span>Image scale</span><input type="range" min="0.7" max="2.4" step="0.05" value={scale} onChange={(event) => setScale(Number(event.target.value))} /></label>
+      </div>
+      <div className="editor-footer"><div className="score-chip"><span className={score >= 90 ? "dot dot-good" : "dot dot-warn"} />{score}% scanability</div><div className="export-actions"><button className="button button-secondary" onClick={exportSvg}><Icon name="download" size={16} />SVG</button><button className="button button-primary" onClick={exportPng}><Icon name="download" size={16} />PNG</button></div></div>
+      {score < 100 && <button className="text-button" onClick={() => { setOpacity(0.08); setScale(1); setOffset({ x: 0, y: 0 }); }}>Auto-fix contrast <Icon name="arrow" size={14} /></button>}
+    </section>
+  );
+}
+
+function Viewer({ slug }: { slug: string }) {
+  const [manifest, setManifest] = useState<Manifest>();
+  const [error, setError] = useState<string>();
+  const [pin, setPin] = useState("");
+  const [needsPin, setNeedsPin] = useState(false);
+  const storageKey = `quarry-view-token:${slug}`;
+
+  async function load(token?: string) {
+    const access = token || sessionStorage.getItem(storageKey);
+    const query = access ? `?format=json&access=${encodeURIComponent(access)}` : "?format=json";
+    const response = await fetch(`${API_BASE}/q/${encodeURIComponent(slug)}${query}`, { headers: { Accept: "application/json" } });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) { setNeedsPin(true); return; }
+    if (!response.ok) throw new Error(data?.error?.message || "This QR code is not available.");
+    setManifest(data as Manifest);
+  }
+
+  useEffect(() => { void load().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Unable to load this QR code.")); }, [slug]);
+
+  async function unlock(event: React.FormEvent) {
+    event.preventDefault();
+    try {
+      const data = await apiRequest<{ accessToken: string }>(`/q/${encodeURIComponent(slug)}/unlock`, { method: "POST", body: JSON.stringify({ pin }) });
+      sessionStorage.setItem(storageKey, data.accessToken);
+      setNeedsPin(false);
+      await load(data.accessToken);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "PIN unlock failed."); }
+  }
+
+  if (error) return <main className="viewer-page"><div className="viewer-card"><Brand compact /><div className="status-icon status-error"><Icon name="x" /></div><h1>QR unavailable</h1><p>{error}</p><a className="button button-primary" href="/">Create a new QR <Icon name="arrow" /></a></div></main>;
+  if (needsPin) return <main className="viewer-page"><div className="viewer-card"><Brand compact /><div className="status-icon"><Icon name="lock" /></div><span className="eyebrow">Private link</span><h1>Enter the access PIN</h1><p>This QR is protected. The PIN is never stored in the browser after this session.</p><form onSubmit={unlock} className="unlock-form"><label htmlFor="viewer-pin">4–12 digit PIN</label><input id="viewer-pin" inputMode="numeric" pattern="[0-9]{4,12}" value={pin} onChange={(event) => setPin(event.target.value)} autoFocus /><button className="button button-primary" type="submit">Unlock <Icon name="arrow" /></button></form>{error && <p className="error-text">{error}</p>}</div></main>;
+  if (!manifest) return <main className="viewer-page"><div className="viewer-card loading-card"><Brand compact /><div className="spinner" /><p>Loading Quarry viewer…</p></div></main>;
+
+  return <main className="viewer-page"><div className="viewer-card viewer-content"><Brand compact /><span className="eyebrow">Quarry viewer</span><h1>{manifest.title || (manifest.kind === "MEDIA" ? manifest.media?.filename : "Shared QR")}</h1>{manifest.kind === "TEXT" && <p className="viewer-text">{manifest.text}</p>}{manifest.kind === "URL" && <div className="destination-card"><span className="label">Destination</span><a href={manifest.url} target="_blank" rel="noreferrer">{manifest.url}</a><a className="button button-primary" href={manifest.url} target="_blank" rel="noreferrer">Open destination <Icon name="arrow" /></a></div>}{manifest.kind === "MEDIA" && manifest.media && <MediaPreview media={manifest.media} />}</div></main>;
+}
+
+function MediaPreview({ media }: { media: NonNullable<Manifest["media"]> }) {
+  if (media.mimeType.startsWith("image/")) return <img className="viewer-media" src={media.url} alt={media.filename} />;
+  if (media.mimeType === "application/pdf") return <iframe className="viewer-pdf" src={media.url} title={media.filename} />;
+  if (media.mimeType.startsWith("audio/")) return <audio className="viewer-audio" src={media.url} controls />;
+  if (media.mimeType.startsWith("video/")) return <video className="viewer-video" src={media.url} controls />;
+  return <div className="destination-card"><span className="label">File ready</span><p>{media.filename}</p><a className="button button-primary" href={media.url} download={media.filename}>Download file <Icon name="download" /></a></div>;
+}
+
+function Brand({ compact = false }: { compact?: boolean }) {
+  return <a className={`brand ${compact ? "brand-compact" : ""}`} href="/"><span className="brand-mark">Q</span><span>quarry</span></a>;
+}
+
+function Studio() {
+  const [mode, setMode] = useState<Mode>("URL");
+  const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
+  const [file, setFile] = useState<File>();
+  const [result, setResult] = useState<CreateResult>();
+  const [message, setMessage] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+
+  const canCreate = mode === "URL" ? /^https?:\/\//i.test(url) : Boolean(file);
+  const resultLabel = useMemo(() => result?.kind === "MEDIA" ? "Media QR" : "URL QR", [result]);
+
+  async function createQr() {
+    if (!canCreate) return;
+    setBusy(true); setError(undefined); setMessage(undefined); setResult(undefined); setEditorOpen(false);
+    try {
+      let body: Record<string, unknown> = { kind: mode, title: title.trim() || undefined };
+      if (mode === "URL") body = { ...body, url: url.trim() };
+      if (mode === "MEDIA" && file) {
+        const plan = await apiRequest<UploadPlan>("/api/v1/uploads", { method: "POST", body: JSON.stringify({ filename: file.name, mimeType: file.type || "application/octet-stream", bytes: file.size }) });
+        const uploadResponse = await fetch(plan.uploadUrl, { method: plan.headers ? "PUT" : "PUT", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
+        if (!uploadResponse.ok) throw new Error("The file upload was rejected by storage.");
+        await apiRequest(`/api/v1/uploads/${plan.uploadId}/complete`, { method: "POST", body: JSON.stringify({}) });
+        body = { ...body, uploadId: plan.uploadId };
+      }
+      const created = await apiRequest<CreateResult>("/api/v1/qrs", { method: "POST", body: JSON.stringify(body) });
+      setResult(created);
+      setMessage("QR created. Save the management token before leaving this page.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to create this QR."); }
+    finally { setBusy(false); }
+  }
+
+  function copyValue(value: string) {
+    void navigator.clipboard.writeText(value).then(() => setMessage("Copied to clipboard."));
+  }
+
+  return <main className="app-shell"><aside className="side-rail"><Brand /><nav className="side-nav" aria-label="Primary"><button className="nav-item active"><Icon name="plus" /><span>Create QR</span></button><button className="nav-item"><Icon name="grid" /><span>My codes</span><small>coming soon</small></button><button className="nav-item"><Icon name="scan" /><span>Verify</span><small>coming soon</small></button></nav><div className="rail-note"><span className="rail-note-dot" /><div><strong>Account-free studio</strong><p>Your management token is shown once after creation.</p></div></div></aside><section className="workspace"><header className="topbar"><div className="mobile-brand"><Brand compact /></div><div className="breadcrumbs"><span>Workspace</span><Icon name="chevron" size={14} /><strong>New QR</strong></div><div className="topbar-actions"><span className="secure-label"><Icon name="lock" size={14} />Private by default</span></div></header><div className="workspace-content"><div className="workspace-heading"><div><span className="eyebrow">QR studio / 01</span><h1>Create a code that travels well.</h1><p>Shorten a destination, host a file, then verify the result before you share it.</p></div><div className="heading-badge"><span className="dot dot-good" />ECC level H</div></div><div className="studio-grid"><section className="composer-panel panel"><div className="panel-heading"><div><span className="eyebrow">Source</span><h2>What should this QR open?</h2></div><span className="step-count">01 / 03</span></div><div className="mode-tabs"><button className={mode === "URL" ? "mode-tab active" : "mode-tab"} onClick={() => { setMode("URL"); setError(undefined); }}><Icon name="globe" size={16} />URL</button><button className={mode === "MEDIA" ? "mode-tab active" : "mode-tab"} onClick={() => { setMode("MEDIA"); setError(undefined); }}><Icon name="file" size={16} />File</button></div>{mode === "URL" ? <label className="field"><span>Destination URL</span><input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com/your-page" type="url" autoComplete="url" /><small>Quarry creates a clean redirect URL you can update later.</small></label> : <label className="drop-zone"><input type="file" accept={ACCEPTED_MEDIA} onChange={(event) => setFile(event.target.files?.[0])} /><Icon name="upload" size={22} /><strong>{file ? file.name : "Drop a document or image here"}</strong><small>{file ? `${(file.size / 1024 / 1024).toFixed(2)} MB · ${file.type || "file"}` : "PDF, DOCX, JPG, PNG, WebP, or TXT · up to 500 MB"}</small><span className="drop-link">Choose file</span></label>}<label className="field"><span>Internal title <em>optional</em></span><input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={mode === "URL" ? "Campaign landing page" : "Project brief"} maxLength={120} /></label><div className="composer-footer"><div className="privacy-inline"><Icon name="lock" size={15} /><span>No login required</span></div><button className="button button-primary button-wide" onClick={createQr} disabled={!canCreate || busy}>{busy ? <><span className="button-spinner" />Creating…</> : <>Create QR <Icon name="arrow" size={16} /></>}</button></div>{error && <div className="notice notice-error" role="alert"><Icon name="x" size={16} />{error}</div>}{message && <div className="notice notice-success" role="status"><Icon name="check" size={16} />{message}</div>}</section><section className="craft-panel panel"><div className="panel-heading"><div><span className="eyebrow">Composer</span><h2>{result ? "Tune the visual layer" : "Your design tools"}</h2></div><span className="step-count">02 / 03</span></div>{result ? <><div className="result-summary"><div className="result-icon"><Icon name={result.kind === "MEDIA" ? "file" : "globe"} /></div><div><strong>{resultLabel}</strong><span>{result.publicUrl || result.qrCodeText}</span></div></div><button className="design-tool" onClick={() => setEditorOpen(true)}><span className="tool-icon"><Icon name="image" /></span><span><strong>Blend a custom image</strong><small>Drag, scale, and check your four-by-four composition.</small></span><Icon name="arrow" size={16} /></button><div className="qr-details"><span><Icon name="check" size={14} />Finder patterns locked</span><span><Icon name="check" size={14} />ECC H protection</span><span><Icon name="check" size={14} />Mobile-first export</span></div>{editorOpen && <ImageEditor value={result.qrCodeText} onClose={() => setEditorOpen(false)} />}</> : <div className="empty-craft"><div className="empty-craft-icon"><Icon name="spark" size={24} /></div><h3>Make it yours after the first scan</h3><p>Start with a standard, high-contrast QR. Then add an image layer without touching the data modules.</p><div className="tool-list"><span><Icon name="scan" size={16} />Stress-test in browser</span><span><Icon name="download" size={16} />Export PNG or SVG</span><span><Icon name="image" size={16} />Photo blend with guardrails</span></div></div>}</section><aside className="preview-panel"><div className="preview-top"><div><span className="eyebrow">Live preview</span><h2>Scan target</h2></div><span className="preview-status"><span className="dot dot-good" />ready</span></div><div className="preview-card">{result ? <StandardQr value={result.qrCodeText} /> : <div className="preview-placeholder"><div className="placeholder-grid"><span /><span /><span /><span /></div><p>Your QR appears here after creation.</p></div>}</div>{result && <><div className="preview-destination"><span className="label">Encoded payload</span><strong>{result.publicUrl || result.qrCodeText}</strong><button className="copy-button" onClick={() => copyValue(result.qrCodeText)} aria-label="Copy QR payload"><Icon name="copy" size={16} /></button></div><div className="preview-actions"><button className="button button-secondary" onClick={() => copyValue(result.publicUrl || result.qrCodeText)}><Icon name="copy" size={16} />Copy link</button><a className="button button-primary" href={`/q/${result.slug}`} target="_blank" rel="noreferrer">Open viewer <Icon name="arrow" size={16} /></a></div><div className="token-note"><Icon name="lock" size={14} /><span><strong>One-time management token</strong><code>{result.manageToken}</code><button onClick={() => copyValue(result.manageToken)}>Copy token</button></span></div></>}</aside></div></div></section></main>;
+}
+
+export function App() {
+  const match = window.location.pathname.match(/^\/q\/([^/]+)$/);
+  return match ? <Viewer slug={decodeURIComponent(match[1])} /> : <Studio />;
+}
