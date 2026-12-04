@@ -1,6 +1,6 @@
 # Quarry
 
-Quarry is an account-free media-to-QR studio. It turns a URL or uploaded file into a short, scannable QR destination, verifies the generated code in the browser, and lets the user export a guarded photo-blended composition.
+Quarry is an account-free-by-default media-to-QR studio with optional Neon-managed email accounts. It turns a URL or uploaded file into a short, scannable QR destination, verifies the generated code in the browser, and lets the user export a guarded photo-blended composition.
 
 The repository currently contains the shared TypeScript/Express API and a responsive Vite/React web client. The API contract is intentionally suitable for a future Expo client; a mobile app is not claimed as complete yet.
 
@@ -25,7 +25,20 @@ The repository currently contains the shared TypeScript/Express API and a respon
 - Generates the standard QR at error-correction level H first.
 - Draws an image layer behind the data modules, keeps the three finder patterns high contrast, and exposes direct drag/scale/opacity controls over a visible 4×4 guide.
 - Runs `jsQR` against the original, dimmed/blurred, and downscaled canvas variants.
-- Exports the verified composition as PNG or SVG.
+- Supports CTA frames outside the quiet zone: Scan Me, Open Menu, Open Form, Pay Here, or a custom label.
+- Exports the verified composition as HD PNG, transparent PNG, vector SVG, or print-ready PDF.
+
+### Batch 1 studio features
+
+- Custom branded slugs are validated as lowercase alphanumeric/hyphen slugs from 3–40 characters.
+- Reserved routes (`studio`, `api`, `auth`, `bulk`, `analytics`, `developers`, `q`, and `bio`) are blocked.
+- `GET /api/v1/qrs/check-slug?slug=...` powers live availability feedback before creation.
+
+### Optional email signup
+
+- Managed Better Auth is enabled on the linked Neon production branch.
+- The web studio uses `@neon/auth` directly for email/password sign-up, sign-in, session restoration, and sign-out.
+- Auth remains separate from account-free QR creation; existing one-time management tokens continue to work.
 
 ### Backend foundation
 
@@ -36,7 +49,7 @@ The repository currently contains the shared TypeScript/Express API and a respon
 
 ## Current boundaries
 
-- Neon credentials and live database/object-storage checks are environment-dependent. The source is wired for Neon, but this workspace cannot claim a live cloud check unless the runtime can resolve and reach the supplied Neon endpoints.
+- Neon credentials and live database/object-storage/auth checks are environment-dependent. The source is wired for Neon, but this workspace cannot claim a live cloud check unless the runtime can resolve and reach the supplied Neon endpoints.
 - Prisma migrations are intentionally not committed; run the migration command against the intended Neon branch before production deployment.
 - Screenshot-to-UPI pixel decoding is a client integration boundary, not a backend image-decoding feature. A future web/mobile scanner can decode locally with jsQR, ZXing, or ML Kit and send the extracted payload to `/api/v1/upi/rebuild`.
 - No mobile app, share sheet, widget, or native camera pipeline is included in this web milestone.
@@ -55,7 +68,8 @@ src/ (Express + TypeScript)
    ├─ /api/v1/upi          direct UPI normalization/rebuild
    └─ /q/:slug             public manifest, URL fallback redirect, media content
 
-PostgreSQL / Neon Postgres ─ Prisma models and scan metadata
+Neon Postgres             ─ Prisma models and scan metadata
+Neon Auth                 ─ Managed Better Auth users and sessions
 Neon Object Storage       ─ private S3-compatible bucket, signed media URLs
 ```
 
@@ -81,6 +95,8 @@ npm run dev
 ```
 
 The API runs at `http://localhost:4000`; the web studio runs at `http://localhost:5173`. Set `PUBLIC_VIEWER_BASE_URL=http://localhost:5173` and include that origin in `CORS_ORIGINS` so generated QR codes open the web viewer.
+
+For managed email signup, run `neon init` for the linked branch, set `auth: true` in `neon.ts`, then run `neon deploy`. Copy the branch auth URL into `frontend/.env.local` as `VITE_NEON_AUTH_URL`. Add local and production frontend origins as Neon Auth trusted domains.
 
 For Neon Object Storage, use the Neon-provided S3-compatible values:
 
@@ -120,5 +136,7 @@ Health check: `GET /health/live`.
 3. Create a `MEDIA` QR with the ready `uploadId`.
 4. Encode `publicUrl` for hosted QR kinds. Encode `qrCodeText` directly for UPI.
 5. Store the one-time `manageToken` immediately; it cannot be recovered.
+
+Custom slugs are sent as `customSlug` on `POST /api/v1/qrs` and `PATCH /api/v1/qrs/:id`.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for lifecycle, security boundaries, and deployment notes.

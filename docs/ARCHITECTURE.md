@@ -32,6 +32,10 @@ The QR contains only the public URL. The viewer endpoint checks disabled/expiry/
 
 UPI never becomes a Quarry redirect. The API validates the payload, optionally locks `am` and `tn`, and returns a canonical raw `upi://pay?...` string. The final QR renderer on web or mobile encodes that string directly. No hosted controls or analytics are applied to UPI records.
 
+## Identity boundary
+
+Neon Managed Better Auth is an optional identity layer for the web studio. The Vite client calls `@neon/auth` for email/password sign-up, sign-in, session restoration, and sign-out. QR creation remains account-free and continues to use one-time management tokens, so enabling Auth does not invalidate existing printed codes or management flows. Production deployments must register their frontend origin as a Neon Auth trusted domain.
+
 ## Storage lifecycle
 
 1. A client declares filename, MIME type, and byte size.

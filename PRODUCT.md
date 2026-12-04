@@ -30,7 +30,8 @@ The primary surface is an in-browser workspace with a compact source composer, a
 
 - URL short links, media uploads, public viewer resolution, UPI payload rebuilding, privacy controls, and analytics are the backend capabilities currently represented in code.
 - The first UI scope is the three core flows in the brief: URL-to-QR, document/PDF/image-to-QR, and a 4×4 custom image QR editor.
-- No login is required for the current product direction; anonymous management tokens protect edit operations.
+- Batch 1 adds custom branded slugs, CTA frames, print-ready PNG/SVG/PDF exports, and optional Neon-managed email signup.
+- No login is required to create a QR; anonymous management tokens continue to protect edit operations.
 - Frontend QR rendering and scanability checks run in the browser.
 - The visual direction must follow the supplied design references and work at desktop and phone widths.
 

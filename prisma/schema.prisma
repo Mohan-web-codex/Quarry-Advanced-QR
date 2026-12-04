@@ -23,7 +23,7 @@ enum UploadStatus {
 
 model QrCode {
   id             String       @id @default(cuid())
-  slug           String       @unique @db.VarChar(32)
+  slug           String       @unique @db.VarChar(40)
   kind           QrKind
   title          String?      @db.VarChar(120)
   payload        String       @db.Text

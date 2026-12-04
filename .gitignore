@@ -14,3 +14,4 @@ build/
 coverage/
 *.log
 prisma/migrations/
+.neon

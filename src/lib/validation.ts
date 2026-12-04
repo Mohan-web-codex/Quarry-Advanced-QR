@@ -3,16 +3,18 @@ import { upiPayloadSchema } from "./upi.js";
 
 const safeTitle = z.string().trim().min(1).max(120).optional();
 const expiry = z.coerce.date().refine((value) => value.getTime() > Date.now(), "expiresAt must be in the future").optional();
+const customSlug = z.string().trim().toLowerCase().min(3).max(40).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "customSlug must use lowercase letters, numbers, and hyphens").optional();
 
 export const createQrSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("TEXT"), title: safeTitle, text: z.string().min(1).max(200_000), expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional(), pin: z.string().regex(/^\d{4,12}$/).optional() }),
-  z.object({ kind: z.literal("URL"), title: safeTitle, url: z.string().url().refine((value) => ["http:", "https:"].includes(new URL(value).protocol), "Only http(s) URLs are allowed"), expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional(), pin: z.string().regex(/^\d{4,12}$/).optional() }),
-  z.object({ kind: z.literal("MEDIA"), title: safeTitle, uploadId: z.string().min(16).max(64), expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional(), pin: z.string().regex(/^\d{4,12}$/).optional() }),
-  z.object({ kind: z.literal("UPI"), title: safeTitle, ...upiPayloadSchema.shape, expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional() })
+  z.object({ kind: z.literal("TEXT"), title: safeTitle, customSlug, text: z.string().min(1).max(200_000), expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional(), pin: z.string().regex(/^\d{4,12}$/).optional() }),
+  z.object({ kind: z.literal("URL"), title: safeTitle, customSlug, url: z.string().url().refine((value) => ["http:", "https:"].includes(new URL(value).protocol), "Only http(s) URLs are allowed"), expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional(), pin: z.string().regex(/^\d{4,12}$/).optional() }),
+  z.object({ kind: z.literal("MEDIA"), title: safeTitle, customSlug, uploadId: z.string().min(16).max(64), expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional(), pin: z.string().regex(/^\d{4,12}$/).optional() }),
+  z.object({ kind: z.literal("UPI"), title: safeTitle, customSlug, ...upiPayloadSchema.shape, expiresAt: expiry, maxScans: z.number().int().positive().max(10_000_000).optional() })
 ]);
 
 export const updateQrSchema = z.object({
   title: safeTitle,
+  customSlug,
   text: z.string().min(1).max(200_000).optional(),
   url: z.string().url().refine((value) => ["http:", "https:"].includes(new URL(value).protocol), "Only http(s) URLs are allowed").optional(),
   uploadId: z.string().min(16).max(64).optional(),

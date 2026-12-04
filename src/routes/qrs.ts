@@ -8,6 +8,7 @@ import { createQrSchema, analyticsQuerySchema, updateQrSchema } from "../lib/val
 import { requireManager } from "../middleware/auth.js";
 import { HttpError } from "../middleware/errors.js";
 import type { CreateQrInput } from "../lib/validation.js";
+import { customSlugStatus, normalizeCustomSlug } from "../lib/slugs.js";
 
 export const qrsRouter = Router();
 
@@ -24,7 +25,15 @@ function baseResponse(qr: { id: string; slug: string; kind: string; title: strin
   };
 }
 
-async function uniqueSlug(): Promise<string> {
+async function uniqueSlug(requested?: string, excludeId?: string): Promise<string> {
+  if (requested) {
+    const slug = normalizeCustomSlug(requested);
+    const status = customSlugStatus(slug);
+    if (status !== "available") throw new HttpError(400, `Custom slug is ${status}`, `SLUG_${status.toUpperCase()}`);
+    const existing = await prisma.qrCode.findUnique({ where: { slug }, select: { id: true } });
+    if (existing && existing.id !== excludeId) throw new HttpError(409, "Custom slug is already in use", "SLUG_TAKEN");
+    return slug;
+  }
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const slug = randomToken(8);
     if (!(await prisma.qrCode.findUnique({ where: { slug }, select: { id: true } }))) return slug;
@@ -39,13 +48,28 @@ function payloadAndKind(input: CreateQrInput): { payload: string; assetUploadId?
   return { payload: JSON.stringify({ upiPayload: buildUpiPayload(parseUpiPayload(input.payload), input.lockAmount, input.lockNote) }) };
 }
 
+qrsRouter.get("/check-slug", async (req, res) => {
+  const raw = typeof req.query.slug === "string" ? req.query.slug : "";
+  const slug = normalizeCustomSlug(raw);
+  const status = customSlugStatus(slug);
+  if (status !== "available") {
+    res.json({ slug, available: false, reason: status });
+    return;
+  }
+  const existing = await prisma.qrCode.findUnique({ where: { slug }, select: { id: true } });
+  res.json({ slug, available: !existing, reason: existing ? "taken" : null });
+});
+
 qrsRouter.post("/", async (req, res) => {
   const input = createQrSchema.parse(req.body);
   if (input.kind === "UPI" && (input.expiresAt || input.maxScans)) {
     throw new HttpError(400, "Expiry and scan limits are not available for direct UPI QRs", "UPI_CONTROLS_NOT_ALLOWED");
   }
+  if (input.kind === "UPI" && input.customSlug) {
+    throw new HttpError(400, "Custom slugs are not available for direct UPI QRs", "UPI_CUSTOM_SLUG_BLOCKED");
+  }
 
-  const slug = await uniqueSlug();
+  const slug = await uniqueSlug(input.customSlug);
   const manageToken = randomToken(32);
   const manageTokenHash = await hashSecret(manageToken);
   const pinHash = "pin" in input && input.pin ? await hashSecret(input.pin) : null;
@@ -123,6 +147,7 @@ qrsRouter.patch("/:id", requireManager, async (req, res) => {
     throw new HttpError(400, "maxScans cannot be lower than the current scan count", "SCAN_LIMIT_TOO_LOW");
   }
   const pinHash = input.pin === undefined ? undefined : (input.pin === null ? null : await hashSecret(input.pin));
+  const nextSlug = input.customSlug ? await uniqueSlug(input.customSlug, existing.id) : undefined;
   const nextPayload = existing.kind === "TEXT" && input.text !== undefined
     ? payloadFor("TEXT", { text: input.text })
     : existing.kind === "URL" && input.url !== undefined
@@ -149,6 +174,7 @@ qrsRouter.patch("/:id", requireManager, async (req, res) => {
     const saved = await tx.qrCode.update({
       where: { id: existing.id },
       data: {
+        slug: nextSlug,
         title: input.title,
         payload: nextPayload,
         expiresAt: input.expiresAt,
