@@ -19,10 +19,10 @@ import { HttpError } from "../middleware/errors.js";
 import type { CreateQrInput } from "../lib/validation.js";
 import { customSlugStatus, normalizeCustomSlug } from "../lib/slugs.js";
 import {
-  optionalOwnerId,
   optionalOwnerOrApiKey,
   requireOwnerOrApiKey,
 } from "../middleware/owner.js";
+import { createRateLimiter } from "../middleware/rate-limit.js";
 import { routingRulesSchema } from "../lib/routing.js";
 import {
   bulkCreatePayloadSchema,
@@ -32,6 +32,31 @@ import {
 } from "../lib/bulk.js";
 
 export const qrsRouter = Router();
+
+const bulkJobLimiter = createRateLimiter({
+  name: "bulk-jobs",
+  limit: 5,
+  windowMs: 60 * 60 * 1000,
+  message: "Bulk generator limit reached (5 bulk jobs/hour). Please try again later.",
+  keyFor: (req) => req.owner?.userId ?? req.ip ?? "unknown",
+});
+
+const qrCreateLimiter = createRateLimiter([
+  {
+    name: "qr-create-user",
+    limit: 30,
+    windowMs: 60 * 60 * 1000,
+    message: "QR creation limit reached (30 QRs/hour per account). Please wait before creating more.",
+    keyFor: async (req) => await optionalOwnerOrApiKey(req),
+  },
+  {
+    name: "qr-create-guest",
+    limit: 5,
+    windowMs: 60 * 60 * 1000,
+    message: "Guest QR creation limit reached (5 QRs/hour). Please wait before creating more.",
+    keyFor: async (req) => ((await optionalOwnerOrApiKey(req)) ? null : req.ip || "unknown"),
+  },
+]);
 
 function baseResponse(qr: {
   id: string;
@@ -128,7 +153,7 @@ qrsRouter.get("/check-slug", async (req, res) => {
   res.json({ slug, available: !existing, reason: existing ? "taken" : null });
 });
 
-qrsRouter.post("/bulk", requireOwnerOrApiKey, async (req, res) => {
+qrsRouter.post("/bulk", requireOwnerOrApiKey, bulkJobLimiter, async (req, res) => {
   const envelope = bulkCreatePayloadSchema.parse(req.body);
   const rawRows = Array.isArray(envelope) ? envelope : envelope.rows;
   const { validRows, errors } = validateBulkRows(rawRows);
@@ -295,7 +320,7 @@ qrsRouter.get("/", requireOwnerOrApiKey, async (req, res) => {
   }));
 });
 
-qrsRouter.post("/", async (req, res) => {
+qrsRouter.post("/", qrCreateLimiter, async (req, res) => {
   const input = createQrSchema.parse(req.body);
   const ownerId = await optionalOwnerOrApiKey(req);
   if (input.kind === "UPI" && (input.expiresAt || input.maxScans)) {
@@ -533,7 +558,7 @@ qrsRouter.patch("/:id", requireManager, async (req, res) => {
       "SCHEDULE_URL_ONLY",
     );
   if (input.folderId !== undefined && input.folderId !== null) {
-    const ownerId = existing.userId ?? optionalOwnerId(req);
+    const ownerId = existing.userId ?? (await optionalOwnerOrApiKey(req));
     if (!ownerId) {
       throw new HttpError(401, "An owner token is required to assign a folder", "OWNER_TOKEN_REQUIRED");
     }

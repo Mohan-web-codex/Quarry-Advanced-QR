@@ -1,18 +1,26 @@
 import path from "node:path";
 import { config } from "../config.js";
+import { HttpError } from "../middleware/errors.js";
+
+export const MAX_UPLOAD_SIZE_BYTES = Math.min(
+  config.MAX_UPLOAD_BYTES,
+  25 * 1024 * 1024,
+);
 
 export const supportedMediaTypes = new Set([
   "application/pdf",
+  "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "image/jpeg",
   "image/png",
   "image/webp",
   "audio/mpeg",
-  "audio/mp4",
+  "audio/mp3",
   "audio/wav",
+  "audio/x-wav",
+  "audio/wave",
   "video/mp4",
   "video/webm",
-  "text/plain"
 ]);
 
 export function isSupportedMediaType(mimeType: string): boolean {
@@ -26,7 +34,14 @@ export function safeInlineFilename(filename: string): string {
 }
 
 export function assertUploadSize(bytes: number): void {
-  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > config.MAX_UPLOAD_BYTES) {
-    throw new Error(`Upload must be between 1 byte and ${config.MAX_UPLOAD_BYTES} bytes`);
+  if (!Number.isSafeInteger(bytes) || bytes < 1) {
+    throw new HttpError(400, "Upload size must be at least 1 byte", "INVALID_UPLOAD_SIZE");
+  }
+  if (bytes > MAX_UPLOAD_SIZE_BYTES) {
+    throw new HttpError(
+      413,
+      "File exceeds the 25 MB maximum upload size",
+      "UPLOAD_TOO_LARGE",
+    );
   }
 }

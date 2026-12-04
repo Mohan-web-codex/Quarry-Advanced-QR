@@ -30,7 +30,7 @@ import { MyQrsDashboard } from "./components/MyQrsDashboard";
 import { BulkGenerator } from "./components/BulkGenerator";
 import { DevelopersPage } from "./components/DevelopersPage";
 
-const ACCEPTED_MEDIA = ".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt";
+const ACCEPTED_MEDIA = ".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,.mp3,.wav,.mp4,.webm";
 
 type Mode = "URL" | "MEDIA" | "VCARD" | "WHATSAPP" | "BIO";
 type CreateResult = {
@@ -1585,7 +1585,7 @@ function Studio() {
                   <small>
                     {file
                       ? `${(file.size / 1024 / 1024).toFixed(2)} MB · ${file.type || "file"}`
-                      : "PDF, DOCX, JPG, PNG, WebP, or TXT · up to 500 MB"}
+                      : "PDF, DOC/DOCX, PNG/JPG/WEBP, MP3/WAV, or MP4/WEBM · up to 25 MB"}
                   </small>
                   <span className="drop-link">Choose file</span>
                 </label>

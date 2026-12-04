@@ -1,6 +1,9 @@
 import { createHmac } from "node:crypto";
 import { prisma } from "../db.js";
 import { logger } from "../logger.js";
+import { SlidingWindowLimiter } from "../middleware/rate-limit.js";
+
+const webhookDailyLimiter = new SlidingWindowLimiter(100, 24 * 60 * 60 * 1000);
 
 export type ScanWebhookPayload = {
   event: "qr.scanned";
@@ -122,15 +125,26 @@ export async function dispatchScanWebhooks(params: {
       scannedAt: params.scannedAt.toISOString(),
     };
 
+    const allowedWebhooks = webhooks.filter(() =>
+      webhookDailyLimiter.tryAcquire(params.userId!),
+    );
+    if (allowedWebhooks.length < webhooks.length) {
+      logger.warn(
+        { userId: params.userId, qrId: params.qrId },
+        "daily outgoing webhook dispatch limit (100/day) reached",
+      );
+    }
+    if (allowedWebhooks.length === 0) return;
+
     const results = await Promise.allSettled(
-      webhooks.map((webhook) => deliverWebhook(webhook, payload)),
+      allowedWebhooks.map((webhook) => deliverWebhook(webhook, payload)),
     );
     for (let i = 0; i < results.length; i += 1) {
       const outcome = results[i];
       if (outcome.status === "fulfilled" && !outcome.value.delivered) {
         logger.warn(
           {
-            webhookId: webhooks[i]?.id,
+            webhookId: allowedWebhooks[i]?.id,
             qrId: params.qrId,
             statusCode: outcome.value.statusCode,
             attempts: outcome.value.attempts,

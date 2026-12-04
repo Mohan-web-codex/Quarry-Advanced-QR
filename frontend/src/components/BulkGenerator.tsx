@@ -5,6 +5,7 @@ import {
   apiRequest,
   ctaLabelFor,
   defaultStyleConfig,
+  formatRateLimitMessage,
   getOwnerToken,
   type CtaTemplate,
   type Folder,
@@ -122,9 +123,9 @@ export function BulkGenerator() {
         );
         return;
       }
-      setRows(parsed.slice(0, 200));
-      setSourceName(`${file.name} (${Math.min(parsed.length, 200)} rows)`);
-      setNotice(`Loaded ${Math.min(parsed.length, 200)} rows from ${file.name}.`);
+      setRows(parsed.slice(0, 100));
+      setSourceName(`${file.name} (${Math.min(parsed.length, 100)} rows)`);
+      setNotice(`Loaded ${Math.min(parsed.length, 100)} rows from ${file.name}.`);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -237,10 +238,13 @@ export function BulkGenerator() {
       });
       const data = (await response.json().catch(() => ({}))) as BulkApiResponse & {
         error?: { message?: string };
+        retryAfterSeconds?: number;
       };
 
-      if (response.status >= 500) {
-        throw new Error(data?.error?.message || "Bulk generation failed.");
+      if (response.status === 429 || response.status >= 500) {
+        throw new Error(
+          formatRateLimitMessage(response.status, data, "Bulk generation failed."),
+        );
       }
 
       const errorByIndex = new Map<number, string>();

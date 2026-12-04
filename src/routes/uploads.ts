@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { prisma } from "../db.js";
 import { config } from "../config.js";
 import { assertUploadSize, isSupportedMediaType, safeInlineFilename } from "../lib/media.js";
@@ -6,13 +6,29 @@ import { randomToken } from "../lib/security.js";
 import { uploadCreateSchema } from "../lib/validation.js";
 import { createUploadPlan, inspectStoredObject, newStorageKey, storeLocalStream } from "../storage/storage.js";
 import { HttpError } from "../middleware/errors.js";
+import { optionalOwnerOrApiKey } from "../middleware/owner.js";
+import { createRateLimiter } from "../middleware/rate-limit.js";
 
 export const uploadsRouter = Router();
 
-uploadsRouter.post("/", async (req, res) => {
+const uploadDailyLimiter = createRateLimiter({
+  name: "upload-presign",
+  limit: 20,
+  windowMs: 24 * 60 * 60 * 1000,
+  message: "Daily upload limit reached (20 uploads/day). Please try again tomorrow.",
+  keyFor: async (req) => (await optionalOwnerOrApiKey(req)) ?? `ip:${req.ip || "unknown"}`,
+});
+
+const handlePresignUpload: RequestHandler = async (req, res) => {
   const input = uploadCreateSchema.parse(req.body);
   const mimeType = input.mimeType.toLowerCase();
-  if (!isSupportedMediaType(mimeType)) throw new HttpError(415, "Unsupported media type", "UNSUPPORTED_MEDIA_TYPE");
+  if (!isSupportedMediaType(mimeType)) {
+    throw new HttpError(
+      415,
+      "Unsupported media type. Allowed: PDF, DOC/DOCX, PNG/JPG/WEBP, MP3/WAV, MP4/WEBM.",
+      "UNSUPPORTED_MEDIA_TYPE",
+    );
+  }
   assertUploadSize(input.bytes);
 
   const id = randomToken(24);
@@ -25,13 +41,16 @@ uploadsRouter.post("/", async (req, res) => {
       originalName: safeInlineFilename(input.filename),
       mimeType,
       expectedBytes: input.bytes,
-      expiresAt
-    }
+      expiresAt,
+    },
   });
 
   const plan = await createUploadPlan(storageKey, mimeType, input.bytes, id);
   res.status(201).json({ uploadId: id, ...plan, expiresAt });
-});
+};
+
+uploadsRouter.post("/", uploadDailyLimiter, handlePresignUpload);
+uploadsRouter.post("/presign", uploadDailyLimiter, handlePresignUpload);
 
 uploadsRouter.put("/local/:id", async (req, res) => {
   if (config.STORAGE_DRIVER !== "local") throw new HttpError(404, "Local upload route is disabled", "ROUTE_NOT_FOUND");
@@ -66,7 +85,7 @@ uploadsRouter.post("/:id/complete", async (req, res) => {
 
   const updated = await prisma.uploadSession.update({
     where: { id: session.id },
-    data: { status: "READY", uploadedBytes: object.bytes, sha256: object.sha256 ?? expectedHash }
+    data: { status: "READY", uploadedBytes: object.bytes, sha256: object.sha256 ?? expectedHash },
   });
   res.json({ uploadId: updated.id, status: updated.status, bytes: updated.uploadedBytes, sha256: updated.sha256 });
 });

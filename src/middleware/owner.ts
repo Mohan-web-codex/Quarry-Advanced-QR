@@ -37,6 +37,7 @@ export async function resolveApiKey(
 }
 
 export async function resolveBearerApiKey(req: Request): Promise<string | null> {
+  if (req.owner?.apiKeyId) return req.owner.userId;
   const bearer = bearerToken(req.header("authorization"));
   if (!bearer) return null;
   const record = await resolveApiKey(bearer);

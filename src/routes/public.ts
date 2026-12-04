@@ -8,6 +8,7 @@ import { config } from "../config.js";
 import { readLocalObject } from "../storage/storage.js";
 import { resolveScheduledUrl } from "../lib/routing.js";
 import { dispatchScanWebhooks } from "../lib/webhooks.js";
+import { pinUnlockLimiter } from "./resolve.js";
 
 export const publicRouter = Router();
 
@@ -26,12 +27,16 @@ publicRouter.get("/:slug", async (req, res) => {
   assertHostedQr(qr);
   if (!hasViewAccess(req, qr)) throw new HttpError(401, "PIN unlock is required", "PIN_REQUIRED");
   const scanMeta = await consumeScan(qr, req);
-  void dispatchScanWebhooks({
-    userId: qr.userId,
-    qrId: qr.id,
-    slug: qr.slug,
-    ...scanMeta,
-  });
+  if (scanMeta.logged) {
+    void dispatchScanWebhooks({
+      userId: qr.userId,
+      qrId: qr.id,
+      slug: qr.slug,
+      os: scanMeta.os,
+      city: scanMeta.city,
+      scannedAt: scanMeta.scannedAt,
+    });
+  }
   if (qr.kind === "URL" && req.query.format !== "json" && req.accepts(["html", "json"]) !== "json") {
     const { url } = JSON.parse(qr.payload) as { url: string };
     res.redirect(302, resolveScheduledUrl(url, qr.routingRules));
@@ -40,8 +45,8 @@ publicRouter.get("/:slug", async (req, res) => {
   res.json(await buildViewerManifest(qr, viewTokenFrom(req)));
 });
 
-publicRouter.post("/:slug/unlock", async (req, res) => {
-  const qr = await findQrBySlug(req.params.slug);
+publicRouter.post("/:slug/unlock", pinUnlockLimiter, async (req, res) => {
+  const qr = await findQrBySlug(String(req.params.slug));
   assertHostedQr(qr);
   if (!qr.pinHash) return res.json({ accessToken: accessTokenFor(qr), expiresIn: config.VIEW_TOKEN_TTL_SECONDS });
   const { pin } = unlockSchema.parse(req.body);

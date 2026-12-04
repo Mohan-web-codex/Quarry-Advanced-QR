@@ -28,12 +28,12 @@ export const bulkCreatePayloadSchema = z.union([
   z
     .array(z.unknown())
     .min(1, "At least one row is required")
-    .max(200, "Maximum 200 rows per bulk request"),
+    .max(100, "Maximum 100 rows per bulk request"),
   z.object({
     rows: z
       .array(z.unknown())
       .min(1, "At least one row is required")
-      .max(200, "Maximum 200 rows per bulk request"),
+      .max(100, "Maximum 100 rows per bulk request"),
   }),
 ]);
 

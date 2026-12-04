@@ -105,6 +105,23 @@ export function getOwnerToken(): string {
   return token;
 }
 
+export function formatRateLimitMessage(
+  status: number,
+  data: { error?: { message?: string }; retryAfterSeconds?: number },
+  fallback = "The API did not accept this request.",
+): string {
+  if (status === 429) {
+    const base = data?.error?.message || "Too many requests.";
+    if (typeof data?.retryAfterSeconds === "number" && data.retryAfterSeconds > 0) {
+      return base.includes(`${data.retryAfterSeconds}`)
+        ? base
+        : `${base} (retry in ${data.retryAfterSeconds}s)`;
+    }
+    return base;
+  }
+  return data?.error?.message || fallback;
+}
+
 export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -119,9 +136,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const message =
-      data?.error?.message || "The API did not accept this request.";
-    throw new Error(message);
+    throw new Error(formatRateLimitMessage(response.status, data));
   }
   return data as T;
 }

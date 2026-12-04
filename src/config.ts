@@ -39,7 +39,7 @@ const envSchema = z.object({
   STORAGE_ENDPOINT: z.string().url().optional().or(z.literal("")),
   STORAGE_ACCESS_KEY_ID: z.string().optional(),
   STORAGE_SECRET_ACCESS_KEY: z.string().optional(),
-  MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(524_288_000),
+  MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(26_214_400),
   UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
   VIEW_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900)
 });

@@ -6,6 +6,9 @@ import { createDownloadPlan } from "../storage/storage.js";
 import { createViewToken, hashIp, verifyViewToken } from "./security.js";
 import { HttpError } from "../middleware/errors.js";
 import { resolveScheduledUrl } from "./routing.js";
+import { SlidingWindowLimiter } from "../middleware/rate-limit.js";
+
+const scanDedupeLimiter = new SlidingWindowLimiter(1, 60 * 1000);
 
 type QrCode = Prisma.QrCodeGetPayload<{
   select: {
@@ -51,11 +54,27 @@ export async function findQrBySlug(slug: string): Promise<QrWithAsset> {
 export async function consumeScan(
   qr: QrCode,
   req: Request,
-): Promise<{ os: string | null; city: string | null; scannedAt: Date }> {
+): Promise<{ logged: boolean; os: string | null; city: string | null; scannedAt: Date }> {
   if (qr.disabledAt)
     throw new HttpError(410, "This QR code has been disabled", "QR_DISABLED");
   if (qr.expiresAt && qr.expiresAt.getTime() <= Date.now())
     throw new HttpError(410, "This QR code has expired", "QR_EXPIRED");
+  if (qr.maxScans !== null && qr.scanCount >= qr.maxScans) {
+    throw new HttpError(
+      410,
+      "This QR code has reached its scan limit",
+      "SCAN_LIMIT_REACHED",
+    );
+  }
+
+  const os = detectPlatform(req.get("user-agent"));
+  const city = detectCity(req);
+  const ipHash = hashIp(req.ip);
+  const dedupeKey = `${qr.id}:${ipHash ?? req.ip ?? "unknown"}`;
+
+  if (!scanDedupeLimiter.tryAcquire(dedupeKey)) {
+    return { logged: false, os, city, scannedAt: new Date() };
+  }
 
   if (qr.maxScans !== null) {
     const result = await prisma.qrCode.updateMany({
@@ -75,18 +94,16 @@ export async function consumeScan(
     });
   }
 
-  const os = detectPlatform(req.get("user-agent"));
-  const city = detectCity(req);
   const event = await prisma.scanEvent.create({
     data: {
       qrId: qr.id,
-      ipHash: hashIp(req.ip),
+      ipHash,
       userAgent: req.get("user-agent")?.slice(0, 512),
       platform: os,
       city,
     },
   });
-  return { os, city, scannedAt: event.scannedAt };
+  return { logged: true, os, city, scannedAt: event.scannedAt };
 }
 
 function detectCity(req: Request): string | null {
