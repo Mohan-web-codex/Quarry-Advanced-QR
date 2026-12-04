@@ -12,6 +12,7 @@ declare global {
       owner?: {
         userId: string;
         token: string;
+        apiKeyId?: string;
       };
       prisma?: PrismaClient;
     }

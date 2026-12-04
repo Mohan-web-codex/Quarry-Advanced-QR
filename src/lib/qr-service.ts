@@ -14,6 +14,7 @@ type QrCode = Prisma.QrCodeGetPayload<{
     kind: true;
     title: true;
     payload: true;
+    userId: true;
     routingRules: true;
     manageTokenHash: true;
     pinHash: true;
@@ -47,7 +48,10 @@ export async function findQrBySlug(slug: string): Promise<QrWithAsset> {
   return qr;
 }
 
-export async function consumeScan(qr: QrCode, req: Request): Promise<void> {
+export async function consumeScan(
+  qr: QrCode,
+  req: Request,
+): Promise<{ os: string | null; city: string | null; scannedAt: Date }> {
   if (qr.disabledAt)
     throw new HttpError(410, "This QR code has been disabled", "QR_DISABLED");
   if (qr.expiresAt && qr.expiresAt.getTime() <= Date.now())
@@ -71,14 +75,31 @@ export async function consumeScan(qr: QrCode, req: Request): Promise<void> {
     });
   }
 
-  await prisma.scanEvent.create({
+  const os = detectPlatform(req.get("user-agent"));
+  const city = detectCity(req);
+  const event = await prisma.scanEvent.create({
     data: {
       qrId: qr.id,
       ipHash: hashIp(req.ip),
       userAgent: req.get("user-agent")?.slice(0, 512),
-      platform: detectPlatform(req.get("user-agent")),
+      platform: os,
+      city,
     },
   });
+  return { os, city, scannedAt: event.scannedAt };
+}
+
+function detectCity(req: Request): string | null {
+  const raw =
+    req.header("x-vercel-ip-city") ||
+    req.header("cf-ipcity") ||
+    req.header("x-geo-city");
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw).trim().slice(0, 120) || null;
+  } catch {
+    return raw.trim().slice(0, 120) || null;
+  }
 }
 
 function detectPlatform(userAgent: string | undefined): string | null {

@@ -133,3 +133,30 @@ model StylePreset {
   @@index([userId, createdAt])
   @@map("style_presets")
 }
+
+model ApiKey {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.VarChar(128)
+  name       String    @db.VarChar(80)
+  keyPrefix  String    @map("key_prefix") @db.VarChar(24)
+  keyHash    String    @unique @map("key_hash") @db.VarChar(64)
+  lastUsedAt DateTime? @map("last_used_at")
+  isActive   Boolean   @default(true) @map("is_active")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("api_keys")
+}
+
+model Webhook {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.VarChar(128)
+  url       String   @db.VarChar(1024)
+  secret    String   @db.VarChar(128)
+  events    String[] @default(["qr.scanned"])
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("webhooks")
+}

@@ -28,6 +28,7 @@ import {
 import { ScheduleRedirectsEditor } from "./components/ScheduleRedirectsEditor";
 import { MyQrsDashboard } from "./components/MyQrsDashboard";
 import { BulkGenerator } from "./components/BulkGenerator";
+import { DevelopersPage } from "./components/DevelopersPage";
 
 const ACCEPTED_MEDIA = ".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt";
 
@@ -881,16 +882,18 @@ function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
-type WorkspaceView = "studio" | "dashboard" | "bulk";
+type WorkspaceView = "studio" | "dashboard" | "bulk" | "developers";
 
 function viewFromPath(pathname: string): WorkspaceView {
   if (pathname === "/bulk") return "bulk";
+  if (pathname === "/developers") return "developers";
   if (pathname === "/folders" || pathname === "/my-qrs") return "dashboard";
   return "studio";
 }
 
 function pathForView(view: WorkspaceView): string {
   if (view === "bulk") return "/bulk";
+  if (view === "developers") return "/developers";
   if (view === "dashboard") return "/folders";
   return "/";
 }
@@ -1368,14 +1371,20 @@ function Studio() {
             <Icon name="upload" />
             <span>Bulk Generator</span>
           </a>
+          <a
+            href="/developers"
+            className={`nav-item ${activeView === "developers" ? "active" : ""}`}
+            onClick={(event) => {
+              event.preventDefault();
+              navigateView("developers");
+            }}
+          >
+            <Icon name="spark" />
+            <span>Developers (API)</span>
+          </a>
           <button type="button" className="nav-item" disabled>
             <Icon name="scan" />
             <span>Verify</span>
-            <small>coming soon</small>
-          </button>
-          <button type="button" className="nav-item" disabled>
-            <Icon name="spark" />
-            <span>Analytics</span>
             <small>coming soon</small>
           </button>
         </nav>
@@ -1400,7 +1409,9 @@ function Studio() {
                 ? "New QR"
                 : activeView === "dashboard"
                   ? "My QRs & Folders"
-                  : "Bulk Generator"}
+                  : activeView === "bulk"
+                    ? "Bulk Generator"
+                    : "Developers (API)"}
             </strong>
           </div>
           <div className="mobile-view-switch" role="navigation" aria-label="Mobile views">
@@ -1409,14 +1420,14 @@ function Studio() {
               className={`mobile-view-tab ${activeView === "studio" ? "active" : ""}`}
               onClick={() => navigateView("studio")}
             >
-              Create QR
+              Create
             </button>
             <button
               type="button"
               className={`mobile-view-tab ${activeView === "dashboard" ? "active" : ""}`}
               onClick={() => navigateView("dashboard")}
             >
-              My QRs
+              Folders
             </button>
             <button
               type="button"
@@ -1424,6 +1435,13 @@ function Studio() {
               onClick={() => navigateView("bulk")}
             >
               Bulk
+            </button>
+            <button
+              type="button"
+              className={`mobile-view-tab ${activeView === "developers" ? "active" : ""}`}
+              onClick={() => navigateView("developers")}
+            >
+              API
             </button>
           </div>
           <div className="topbar-actions">
@@ -1458,6 +1476,8 @@ function Studio() {
         <div className="workspace-content">
           {activeView === "bulk" ? (
             <BulkGenerator />
+          ) : activeView === "developers" ? (
+            <DevelopersPage />
           ) : activeView === "dashboard" ? (
             <MyQrsDashboard onCreateQr={() => navigateView("studio")} />
           ) : (

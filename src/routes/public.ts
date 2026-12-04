@@ -7,6 +7,7 @@ import { unlockSchema } from "../lib/validation.js";
 import { config } from "../config.js";
 import { readLocalObject } from "../storage/storage.js";
 import { resolveScheduledUrl } from "../lib/routing.js";
+import { dispatchScanWebhooks } from "../lib/webhooks.js";
 
 export const publicRouter = Router();
 
@@ -24,7 +25,13 @@ publicRouter.get("/:slug", async (req, res) => {
   const qr = await findQrBySlug(req.params.slug);
   assertHostedQr(qr);
   if (!hasViewAccess(req, qr)) throw new HttpError(401, "PIN unlock is required", "PIN_REQUIRED");
-  await consumeScan(qr, req);
+  const scanMeta = await consumeScan(qr, req);
+  void dispatchScanWebhooks({
+    userId: qr.userId,
+    qrId: qr.id,
+    slug: qr.slug,
+    ...scanMeta,
+  });
   if (qr.kind === "URL" && req.query.format !== "json" && req.accepts(["html", "json"]) !== "json") {
     const { url } = JSON.parse(qr.payload) as { url: string };
     res.redirect(302, resolveScheduledUrl(url, qr.routingRules));

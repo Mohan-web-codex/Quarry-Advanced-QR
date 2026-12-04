@@ -18,7 +18,11 @@ import { requireManager } from "../middleware/auth.js";
 import { HttpError } from "../middleware/errors.js";
 import type { CreateQrInput } from "../lib/validation.js";
 import { customSlugStatus, normalizeCustomSlug } from "../lib/slugs.js";
-import { optionalOwnerId, requireOwner } from "../middleware/owner.js";
+import {
+  optionalOwnerId,
+  optionalOwnerOrApiKey,
+  requireOwnerOrApiKey,
+} from "../middleware/owner.js";
 import { routingRulesSchema } from "../lib/routing.js";
 import {
   bulkCreatePayloadSchema,
@@ -124,7 +128,7 @@ qrsRouter.get("/check-slug", async (req, res) => {
   res.json({ slug, available: !existing, reason: existing ? "taken" : null });
 });
 
-qrsRouter.post("/bulk", requireOwner, async (req, res) => {
+qrsRouter.post("/bulk", requireOwnerOrApiKey, async (req, res) => {
   const envelope = bulkCreatePayloadSchema.parse(req.body);
   const rawRows = Array.isArray(envelope) ? envelope : envelope.rows;
   const { validRows, errors } = validateBulkRows(rawRows);
@@ -262,7 +266,7 @@ qrsRouter.post("/bulk", requireOwner, async (req, res) => {
   });
 });
 
-qrsRouter.get("/", requireOwner, async (req, res) => {
+qrsRouter.get("/", requireOwnerOrApiKey, async (req, res) => {
   const folderParam = typeof req.query.folderId === "string" ? req.query.folderId.trim() : "";
   const folderFilter =
     folderParam === "uncategorized"
@@ -293,7 +297,7 @@ qrsRouter.get("/", requireOwner, async (req, res) => {
 
 qrsRouter.post("/", async (req, res) => {
   const input = createQrSchema.parse(req.body);
-  const ownerId = optionalOwnerId(req);
+  const ownerId = await optionalOwnerOrApiKey(req);
   if (input.kind === "UPI" && (input.expiresAt || input.maxScans)) {
     throw new HttpError(
       400,
@@ -447,7 +451,7 @@ qrsRouter.get("/:id", requireManager, async (req, res) => {
   });
 });
 
-qrsRouter.patch("/:id/routing-rules", requireOwner, async (req, res) => {
+qrsRouter.patch("/:id/routing-rules", requireOwnerOrApiKey, async (req, res) => {
   const routingRules = routingRulesSchema.nullable().parse(req.body.routingRules ?? null);
   const existing = await prisma.qrCode.findFirst({ where: { id: String(req.params.id), userId: req.owner!.userId }, select: { id: true, kind: true } });
   if (!existing) throw new HttpError(404, "QR code not found", "QR_NOT_FOUND");

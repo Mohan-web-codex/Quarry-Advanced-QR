@@ -15,6 +15,7 @@ import { errorHandler, notFound } from "./middleware/errors.js";
 import { foldersRouter } from "./routes/folders.js";
 import { presetsRouter } from "./routes/presets.js";
 import { resolveRouter } from "./routes/resolve.js";
+import { developerRouter } from "./routes/developer.js";
 
 const allowedOrigins = new Set(config.corsOrigins);
 const corsOptions: cors.CorsOptions = {
@@ -54,6 +55,8 @@ app.use("/api/presets", presetsRouter);
 app.use("/api/v1/folders", foldersRouter);
 app.use("/api/v1/presets", presetsRouter);
 app.use("/api/resolve", resolveRouter);
+app.use("/api/developer", developerRouter);
+app.use("/api/v1/developer", developerRouter);
 app.use("/api/v1/uploads", uploadsRouter);
 app.use("/api/v1/upi", upiRouter);
 app.use("/q", publicLimiter, publicRouter);

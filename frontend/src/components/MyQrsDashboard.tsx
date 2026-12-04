@@ -237,7 +237,7 @@ export function MyQrsDashboard({
     setError(undefined);
     try {
       const resolved = await apiRequest<ResolveResult>(
-        `/api/resolve/${encodeURIComponent(qr.slug)}`,
+        `/api/resolve/${encodeURIComponent(qr.slug)}?preview=true`,
       );
       setResolvePreview((current) => ({ ...current, [qr.id]: resolved }));
     } catch (cause) {
