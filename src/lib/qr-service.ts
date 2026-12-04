@@ -24,7 +24,7 @@ type QrCode = Prisma.QrCodeGetPayload<{ select: {
 type QrWithAsset = Prisma.QrCodeGetPayload<{ include: { asset: true } }>;
 
 export function publicUrl(slug: string): string {
-  return `${config.publicBaseUrl}/q/${slug}`;
+  return `${config.viewerBaseUrl}/q/${slug}`;
 }
 
 export function qrText(qr: QrCode): string {
@@ -93,7 +93,7 @@ export async function buildViewerManifest(qr: QrWithAsset, accessToken?: string)
 
   const download = await createDownloadPlan(qr.asset.storageKey, qr.asset.mimeType, qr.asset.originalName);
   const url = download.expiresIn === 0
-    ? `${publicUrl(qr.slug)}/content${accessToken ? `?access=${encodeURIComponent(accessToken)}` : ""}`
+    ? `${config.publicBaseUrl}/q/${qr.slug}/content${accessToken ? `?access=${encodeURIComponent(accessToken)}` : ""}`
     : download.url;
   return {
     ...base,

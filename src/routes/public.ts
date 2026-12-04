@@ -24,6 +24,11 @@ publicRouter.get("/:slug", async (req, res) => {
   assertHostedQr(qr);
   if (!hasViewAccess(req, qr)) throw new HttpError(401, "PIN unlock is required", "PIN_REQUIRED");
   await consumeScan(qr, req);
+  if (qr.kind === "URL" && req.query.format !== "json" && req.accepts(["html", "json"]) !== "json") {
+    const { url } = JSON.parse(qr.payload) as { url: string };
+    res.redirect(302, url);
+    return;
+  }
   res.json(await buildViewerManifest(qr, viewTokenFrom(req)));
 });
 
