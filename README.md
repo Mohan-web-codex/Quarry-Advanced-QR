@@ -1,93 +1,93 @@
 # Quarry
 
-Quarry is an account-free-by-default media-to-QR studio with optional Neon-managed email accounts. It turns a URL or uploaded file into a short, scannable QR destination, verifies the generated code in the browser, and lets the user export a guarded photo-blended composition.
+Quarry is an account-free-by-default QR studio and link platform built on Express, TypeScript, React, Vite, and Neon (Lakebase Postgres, Neon Object Storage, and Neon Managed Better Auth). It creates dynamic short links, hosted document/media viewers, Multi-Link bio pages, custom photo-blended QR codes with browser scanability verification, bulk CSV/XLSX batches, scan analytics, and a Bearer-authenticated Developer REST API with outgoing HMAC webhooks.
 
-The repository currently contains the shared TypeScript/Express API and a responsive Vite/React web client. The API contract is intentionally suitable for a future Expo client; a mobile app is not claimed as complete yet.
+The repository contains the TypeScript/Express API (`src/`) and the responsive Vite/React web client (`frontend/`). The API contract is shared-client ready for a future mobile client.
 
 ## What is built
 
-### URL short links
+### Core QR Studio (`/`, `/studio`)
+- **URL short links**: Dynamic redirects (`GET /q/:slug` and `GET /api/resolve/:slug`) with custom branded slugs (3–40 chars, reserved-route checks), optional folders, and optional privacy controls (PIN, expiry, max scans).
+- **File-to-QR hosting**: Presigned upload sessions (`POST /api/uploads/presign` / `POST /api/v1/uploads`) supporting PDF, DOC/DOCX, PNG/JPG/WEBP, MP3/WAV, and MP4/WEBM up to **25 MB**, backed by Neon Object Storage (`quarry-media`) or local development storage.
+- **4×4 Custom Image QR Editor**: Encodes at Error Correction Level **H**, composites an uploaded image behind data modules while keeping finder patterns locked, stress-tests scanability in-browser with `jsQR`, applies CTA frames (`Scan Me`, `Open Menu`, `Open Form`, `Pay Here`, or custom), and exports **PNG**, **Transparent PNG**, **SVG**, and **PDF**.
+- **Contact, Messaging & Bio Tabs**: Browser-local **vCard 3.0** and **WhatsApp (`wa.me`)** payloads, plus hosted **Multi-Link Bio Pages** (`bio_pages`) with live mobile preview.
 
-- Creates random, non-sequential slugs for HTTPS destinations.
-- Returns a clean viewer URL (`PUBLIC_VIEWER_BASE_URL/q/:slug`) and the exact QR payload.
-- The web viewer fetches a JSON manifest; direct browser requests to the API URL redirect to the original destination.
-- Management uses a one-time token rather than an account.
+### Campaign Folders, Style Presets & Scheduled Redirects (`/qrs`)
+- **Campaign Folders**: Color-coded `folders` (`GET/POST/PATCH/DELETE /api/folders`), filter pills, search, `"New Folder"` modal, and per-card folder assignment (`ON DELETE SET NULL`).
+- **Saved Style Presets**: `style_presets` JSONB themes (`GET/POST/DELETE /api/presets`) storing ink/paper colors, module dot style (`square` / `dot`), locked corners, CTA frame, and blend settings—applied in one click from the Studio right panel.
+- **Dynamic Swapping & Privacy Locks**: Update destination URLs, titles, custom slugs, PIN locks, scan limits, expiry dates, and pause/resume state per QR card (`PATCH /api/v1/qrs/:id`).
+- **Scheduled Time-Based Redirects**: Timezone-aware time-window rules (`routing_rules` JSONB, including overnight windows) evaluated by `GET /api/resolve/:slug` and `GET /q/:slug` with default destination fallback.
 
-### File-to-QR hosting
+### Bulk QR Generator (`/bulk`)
+- Downloadable CSV template (`quarry-bulk-template.csv`), drag-and-drop `.csv` and `.xlsx` uploader (`xlsx`), inline editable preview table with validation, optional Saved Style Preset / CTA Frame / Folder assignment.
+- Atomic batch creation via `POST /api/qrs/bulk` (max 100 rows per request) and client-side `.zip` bundle export (`jszip`) containing PNG or SVG QR files plus `quarry-bulk-summary.csv`.
 
-- Accepts PDF, DOCX, image, audio, video, and text uploads after MIME and size validation.
-- Uses upload sessions and direct PUT URLs so large files do not pass through the API process.
-- Supports local development storage and S3-compatible Neon Object Storage through both Quarry `STORAGE_*` variables and Neon’s `AWS_*` / `S3_BUCKET_NAME` variables.
-- Serves a viewer manifest with inline image/PDF/audio/video previews or a safe download fallback.
+### Scan Analytics (`/analytics`)
+- Workspace overview (`GET /api/qrs/analytics/summary`) showing total scans, unique visitors (HMAC-hashed IPs), daily scan activity bars, OS/platform breakdowns, and top-performing QRs.
 
-### Custom image QR editor
+### Developers (API) & Outgoing Webhooks (`/developers`)
+- **API Keys**: Create, list, and revoke `qry_live_...` keys (`GET/POST/DELETE /api/developer/keys`). Raw keys are shown once on creation; only SHA-256 hashes (`api_keys.key_hash`) are stored.
+- **REST API (`/api/v1/*`)**: Authenticate with `Authorization: Bearer qry_live_...` for `POST /api/v1/qrs`, `GET /api/v1/qrs`, and `GET /api/v1/qrs/:id/analytics`.
+- **Outgoing Webhooks**: Register endpoints (`GET/POST/DELETE /api/developer/webhooks`) and test delivery (`POST /api/developer/webhooks/:id/test`). Active `qr.scanned` events dispatch asynchronously with an `X-Quarry-Signature: sha256=...` HMAC header, 5-second timeout, and up to 2 retries.
 
-- Generates the standard QR at error-correction level H first.
-- Draws an image layer behind the data modules, keeps the three finder patterns high contrast, and exposes direct drag/scale/opacity controls over a visible 4×4 guide.
-- Runs `jsQR` against the original, dimmed/blurred, and downscaled canvas variants.
-- Supports CTA frames outside the quiet zone: Scan Me, Open Menu, Open Form, Pay Here, or a custom label.
-- Exports the verified composition as HD PNG, transparent PNG, vector SVG, or print-ready PDF.
+### Centralized Rate Limiting & Abuse Protection
+All rate-limited responses return HTTP `429` with standard `RateLimit-*`, `Retry-After` headers, and `{ error, retryAfterSeconds }`:
+- **PIN Unlock** (`POST /api/resolve/:slug/unlock`, `POST /q/:slug/unlock`): 5 attempts / 15 min per IP + slug.
+- **Media Upload Presign** (`POST /api/uploads/presign`, `POST /api/v1/uploads`): 20 uploads / day per user, 25 MB max, strict MIME allowlist.
+- **Bulk Generator** (`POST /api/qrs/bulk`): 100 rows max / request, 5 jobs / hour per user.
+- **Developer API** (`/api/v1/*` with Bearer key): 10 requests / min AND 100 requests / day per API key.
+- **QR Creation** (`POST /api/qrs`, `POST /api/v1/qrs`): 30 QRs / hour per authenticated user (5 / hour per IP for guests).
+- **Outgoing Webhooks**: 100 dispatches / day per user, 5s timeout, max 2 retries.
+- **Scan Analytics Deduplication**: Never blocks redirects; deduplicates `ScanEvent` DB writes to max 1 log per IP per minute per QR.
 
-### Batch 1 studio features
-
-- Custom branded slugs are validated as lowercase alphanumeric/hyphen slugs from 3–40 characters.
-- Reserved routes (`studio`, `api`, `auth`, `bulk`, `analytics`, `developers`, `q`, and `bio`) are blocked.
-- `GET /api/v1/qrs/check-slug?slug=...` powers live availability feedback before creation.
-
-### Optional email signup
-
-- Managed Better Auth is enabled on the linked Neon production branch.
-- The web studio uses `@neon/auth` directly for email/password sign-up, sign-in, session restoration, and sign-out.
-- Auth remains separate from account-free QR creation; existing one-time management tokens continue to work.
-
-### Batch 2 input tabs
-
-- vCard creates a standard vCard 3.0 payload in the browser, including phone, email, company/role, website, and LinkedIn fields.
-- WhatsApp creates a `https://wa.me/` link with normalized country/phone digits and an optional URL-encoded message.
-- Multi-Link creates a hosted `BIO` QR backed by the `bio_pages` table. The Studio supports ordered buttons, live phone preview, optional avatar/theme color, branded slugs, and a mobile-first public viewer.
-
-### Backend foundation
-
-- Prisma schema for QR records, assets, upload sessions, and scan events.
-- PIN locks, expiry, scan limits, disable/re-enable, dynamic URL/media updates, scan counts, platform analytics, and atomic scan-limit enforcement.
-- Strict direct `upi://pay` parsing/rebuilding with amount/note locks. UPI remains a raw payload and is not wrapped in a hosted redirect.
-- Helmet, explicit CORS, rate limits, bounded JSON bodies, safe filenames, path traversal checks, hashed management/PIN tokens, HMAC view tokens, and HMAC IP analytics.
-
-## Current boundaries
-
-- Neon credentials and live database/object-storage/auth checks are environment-dependent. The source is wired for Neon, but this workspace cannot claim a live cloud check unless the runtime can resolve and reach the supplied Neon endpoints.
-- Prisma migrations are intentionally not committed; run the migration command against the intended Neon branch before production deployment.
-- Screenshot-to-UPI pixel decoding is a client integration boundary, not a backend image-decoding feature. A future web/mobile scanner can decode locally with jsQR, ZXing, or ML Kit and send the extracted payload to `/api/v1/upi/rebuild`.
-- No mobile app, share sheet, widget, or native camera pipeline is included in this web milestone.
+### Optional Authentication (Neon Managed Better Auth)
+- Email/password sign-up & sign-in plus Google OAuth (`Continue with Google`) via `@neon/auth`.
+- Account-free Studio creation and one-time management tokens continue to work without logging in.
 
 ## Architecture
 
 ```text
 frontend/ (Vite + React + TypeScript)
-   ├─ standard QR preview, jsQR stress tests, custom canvas editor
-   ├─ URL/file/vCard/WhatsApp/Multi-Link composer and public /q/:slug viewer
-   └─ direct PUT upload client
+   ├─ /, /studio     Studio composer, 4×4 image editor, Style Presets, live jsQR check
+   ├─ /qrs           My QRs & Folders, Dynamic Swapping, Privacy Locks, Schedule Redirects
+   ├─ /bulk          CSV/XLSX bulk generator & ZIP archive exporter
+   ├─ /analytics     Workspace scan totals, daily bars, OS breakdown
+   ├─ /developers    API keys, curl quickstart, outgoing webhooks & tester
+   └─ /q/:slug       Public viewer (URL, PDF/image/audio/video media, PIN unlock, Bio page)
 
 src/ (Express + TypeScript)
-   ├─ /api/v1/qrs          QR creation, management, analytics
-   ├─ /api/v1/uploads      validated upload sessions and completion
-   ├─ /api/v1/upi          direct UPI normalization/rebuild
-   └─ /q/:slug             public manifest, URL fallback redirect, media and bio viewers
+   ├─ /api/qrs & /api/v1/qrs        QR CRUD, bulk, analytics, routing rules
+   ├─ /api/folders                  Campaign folder CRUD & QR assignment
+   ├─ /api/presets                  Saved QR style presets
+   ├─ /api/resolve/:slug            Time-window redirect resolution & PIN unlock
+   ├─ /api/developer                API keys & outgoing webhook management
+   ├─ /api/uploads & /api/v1/uploads Presigned upload sessions & completion
+   ├─ /api/v1/upi                   Direct UPI payload normalization/rebuild
+   └─ /q/:slug                      Public viewer manifest, 302 redirect, PIN unlock
 
-Neon Postgres             ─ Prisma models and scan metadata
-Neon Auth                 ─ Managed Better Auth users and sessions
-Neon Object Storage       ─ private S3-compatible bucket, signed media URLs
+Neon Postgres             ─ Prisma schema (qr_codes, bio_pages, Asset, UploadSession, ScanEvent, folders, style_presets, api_keys, webhooks)
+Neon Auth                 ─ Managed Better Auth (Email/Password + Google OAuth)
+Neon Object Storage       ─ Private S3-compatible bucket (quarry-media) with signed URLs
 ```
 
-## Local setup
+## Developer API Quickstart
 
-Requirements: Node.js 20+, npm, and PostgreSQL 15+ or a reachable Neon branch.
+```bash
+curl -X POST "http://localhost:4000/api/v1/qrs" \
+  -H "Authorization: Bearer qry_live_YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"URL","title":"API Launch","url":"https://example.com"}'
+```
+
+## Local Setup
+
+Requirements: Node.js 20+, npm, and PostgreSQL 15+ or a Neon branch.
 
 ```powershell
 Copy-Item .env.example .env
 npm install
 npx prisma generate
-npx prisma migrate dev --name init
+npx prisma migrate deploy
 npm run dev
 ```
 
@@ -100,11 +100,9 @@ npm install
 npm run dev
 ```
 
-The API runs at `http://localhost:4000`; the web studio runs at `http://localhost:5173`. Set `PUBLIC_VIEWER_BASE_URL=http://localhost:5173` and include that origin in `CORS_ORIGINS` so generated QR codes open the web viewer.
+The API runs at `http://localhost:4000`; the web app runs at `http://localhost:5173`. Set `PUBLIC_VIEWER_BASE_URL=http://localhost:5173` and include that origin in `CORS_ORIGINS`.
 
-For managed email signup, run `neon init` for the linked branch, set `auth: true` in `neon.ts`, then run `neon deploy`. Copy the branch auth URL into `frontend/.env.local` as `VITE_NEON_AUTH_URL`. Add local and production frontend origins as Neon Auth trusted domains.
-
-For Neon Object Storage, use the Neon-provided S3-compatible values:
+For Neon Object Storage (`quarry-media`), set:
 
 ```env
 STORAGE_DRIVER=s3
@@ -112,39 +110,27 @@ AWS_ENDPOINT_URL_S3=https://your-storage-endpoint
 AWS_ACCESS_KEY_ID=your-access-key
 AWS_SECRET_ACCESS_KEY=your-secret-key
 AWS_REGION=ap-southeast-1
-S3_BUCKET_NAME=quarry-media
+STORAGE_BUCKET=quarry-media
 ```
 
-The API also accepts equivalent `STORAGE_ENDPOINT`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, `STORAGE_REGION`, and `STORAGE_BUCKET` names. Never commit `.env`, `.env.local`, or credentials.
+For Neon Managed Auth, configure `auth: true` in `neon.ts`, register your frontend origin as a Neon Auth trusted domain, and set `VITE_NEON_AUTH_URL` in `frontend/.env.local`. Never commit `.env`, `.env.local`, or credentials.
 
-## Verification commands
+## Verification Commands
 
 ```powershell
-# API workspace
+# Backend API
 npm run typecheck
 npm run lint
 npm run build
 npm test
 
-# Web workspace
-cd frontend
-npm run typecheck
-npm run lint
-npm run build
+# Frontend Web Studio
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run build
+npm --prefix frontend test
 ```
 
-Health check: `GET /health/live`.
+Health checks: `GET /health/live` and `GET /health/ready`.
 
-## Important API flow
-
-1. `POST /api/v1/qrs` with `{ "kind": "URL", "url": "https://example.com" }`, or start a file upload with `POST /api/v1/uploads`.
-2. Upload the file to the returned `uploadUrl`, then call `/api/v1/uploads/:uploadId/complete` for S3-compatible storage.
-3. Create a `MEDIA` QR with the ready `uploadId`.
-4. Encode `publicUrl` for hosted QR kinds. Encode `qrCodeText` directly for UPI.
-5. Store the one-time `manageToken` immediately; it cannot be recovered.
-
-Custom slugs are sent as `customSlug` on `POST /api/v1/qrs` and `PATCH /api/v1/qrs/:id`.
-
-Multi-Link creation uses `POST /api/v1/qrs` with `kind: "BIO"`, `pageTitle`, optional `bio`, `avatarUrl`, `themeColor`, and an ordered `links` array. The Prisma schema includes `bio_pages`; apply the normal migration command against the intended Neon branch before deploying.
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for lifecycle, security boundaries, and deployment notes.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for security boundaries and deployment notes.
