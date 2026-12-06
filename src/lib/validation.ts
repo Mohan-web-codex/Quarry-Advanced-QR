@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { upiPayloadSchema } from "./upi.js";
 import { routingRulesSchema } from "./routing.js";
+import { stylePresetConfigSchema } from "./style.js";
 
 const safeTitle = z.string().trim().min(1).max(120).optional();
 const folderId = z.string().trim().min(1).max(64).optional();
@@ -54,6 +55,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
     customSlug,
     folderId,
     text: z.string().min(1).max(200_000),
+    styleConfig: stylePresetConfigSchema.optional(),
     expiresAt: expiry,
     maxScans: z.number().int().positive().max(10_000_000).optional(),
     pin: z
@@ -71,6 +73,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
       .url()
       .refine(isHttpUrl, "Only http(s) URLs are allowed"),
     routingRules: routingRulesSchema.optional(),
+    styleConfig: stylePresetConfigSchema.optional(),
     expiresAt: expiry,
     maxScans: z.number().int().positive().max(10_000_000).optional(),
     pin: z
@@ -84,6 +87,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
     customSlug,
     folderId,
     uploadId: z.string().min(16).max(64),
+    styleConfig: stylePresetConfigSchema.optional(),
     expiresAt: expiry,
     maxScans: z.number().int().positive().max(10_000_000).optional(),
     pin: z
@@ -96,6 +100,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
     title: safeTitle,
     customSlug,
     ...upiPayloadSchema.shape,
+    styleConfig: stylePresetConfigSchema.optional(),
     expiresAt: expiry,
     maxScans: z.number().int().positive().max(10_000_000).optional(),
   }),
@@ -113,6 +118,7 @@ export const createQrSchema = z.discriminatedUnion("kind", [
       .optional(),
     themeColor,
     links: bioLinks,
+    styleConfig: stylePresetConfigSchema.optional(),
     expiresAt: expiry,
     maxScans: z.number().int().positive().max(10_000_000).optional(),
     pin: z
@@ -133,6 +139,7 @@ export const updateQrSchema = z
       .refine(isHttpUrl, "Only http(s) URLs are allowed")
       .optional(),
     routingRules: routingRulesSchema.nullable().optional(),
+    styleConfig: stylePresetConfigSchema.nullable().optional(),
     folderId: z.string().trim().min(1).max(64).nullable().optional(),
     uploadId: z.string().min(16).max(64).optional(),
     expiresAt: z.coerce
@@ -163,7 +170,7 @@ export const uploadCreateSchema = z.object({
       (value) => !/[\\/\0]/.test(value),
       "filename contains invalid characters",
     ),
-  mimeType: z.string().trim().min(3).max(120),
+  mimeType: z.string().trim().max(120).optional().default("application/octet-stream"),
   bytes: z.number().int().positive(),
 });
 

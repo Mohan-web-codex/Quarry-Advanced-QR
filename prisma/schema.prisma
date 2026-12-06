@@ -23,26 +23,27 @@ enum UploadStatus {
 }
 
 model QrCode {
-  id             String       @id @default(cuid())
-  slug           String       @unique @db.VarChar(40)
-  kind           QrKind
-  title          String?      @db.VarChar(120)
-  payload        String       @db.Text
-  userId         String?      @map("user_id") @db.VarChar(128)
-  folderId       String?      @map("folder_id")
-  routingRules   Json?        @map("routing_rules")
-  manageTokenHash String      @db.VarChar(128)
-  pinHash        String?      @db.VarChar(256)
-  expiresAt      DateTime?
-  maxScans       Int?
-  scanCount      Int          @default(0)
-  disabledAt     DateTime?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  asset          Asset?
-  bioPage        BioPage?
-  folder         Folder?      @relation(fields: [folderId], references: [id], onDelete: SetNull)
-  scans          ScanEvent[]
+  id              String       @id @default(cuid())
+  slug            String       @unique @db.VarChar(40)
+  kind            QrKind
+  title           String?      @db.VarChar(120)
+  payload         String       @db.Text
+  userId          String?      @map("user_id") @db.VarChar(128)
+  folderId        String?      @map("folder_id")
+  routingRules    Json?        @map("routing_rules")
+  styleConfig     Json?        @map("style_config")
+  manageTokenHash String       @db.VarChar(128)
+  pinHash         String?      @db.VarChar(256)
+  expiresAt       DateTime?
+  maxScans        Int?
+  scanCount       Int          @default(0)
+  disabledAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  asset           Asset?
+  bioPage         BioPage?
+  folder          Folder?      @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  scans           ScanEvent[]
 
   @@index([createdAt])
   @@index([expiresAt])
@@ -96,15 +97,15 @@ model UploadSession {
 }
 
 model ScanEvent {
-  id         String   @id @default(cuid())
-  qrId       String
-  scannedAt  DateTime @default(now())
-  ipHash     String?  @db.VarChar(64)
-  userAgent  String?  @db.VarChar(512)
-  platform   String?  @db.VarChar(32)
-  city       String?  @db.VarChar(120)
-  country    String?  @db.VarChar(2)
-  qr         QrCode   @relation(fields: [qrId], references: [id], onDelete: Cascade)
+  id        String   @id @default(cuid())
+  qrId      String
+  scannedAt DateTime @default(now())
+  ipHash    String?  @db.VarChar(64)
+  userAgent String?  @db.VarChar(512)
+  platform  String?  @db.VarChar(32)
+  city      String?  @db.VarChar(120)
+  country   String?  @db.VarChar(2)
+  qr        QrCode   @relation(fields: [qrId], references: [id], onDelete: Cascade)
 
   @@index([qrId, scannedAt])
 }

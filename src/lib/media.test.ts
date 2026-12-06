@@ -5,7 +5,7 @@ process.env.TOKEN_SIGNING_SECRET ??= "test-token-signing-secret-1234567890";
 process.env.ANALYTICS_HASH_SECRET ??= "test-analytics-secret-1234567890";
 process.env.DATABASE_URL ??= "postgresql://postgres:postgres@localhost:5432/quarry";
 
-const { assertUploadSize, isSupportedMediaType, MAX_UPLOAD_SIZE_BYTES } = await import(
+const { assertUploadSize, isSupportedMediaType, resolveMediaMimeType, MAX_UPLOAD_SIZE_BYTES } = await import(
   "./media.js"
 );
 const { bulkCreatePayloadSchema } = await import("./bulk.js");
@@ -27,6 +27,17 @@ test("media allowlist accepts PDF, DOC/DOCX, PNG/JPG/WEBP, MP3/WAV, MP4/WEBM and
   }
   assert.equal(isSupportedMediaType("text/html"), false);
   assert.equal(isSupportedMediaType("application/x-msdownload"), false);
+  assert.equal(isSupportedMediaType("application/octet-stream", "proposal.docx"), true);
+  assert.equal(
+    resolveMediaMimeType("application/octet-stream", "letter.doc"),
+    "application/msword",
+  );
+  assert.equal(
+    resolveMediaMimeType("application/zip", "report.docx"),
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  );
+  assert.equal(isSupportedMediaType("application/octet-stream", "evil.exe"), false);
+  assert.equal(isSupportedMediaType("application/zip", "bundle.zip"), false);
 });
 
 test("assertUploadSize enforces strict 25 MB maximum", () => {

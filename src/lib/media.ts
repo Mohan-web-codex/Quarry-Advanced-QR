@@ -23,8 +23,50 @@ export const supportedMediaTypes = new Set([
   "video/webm",
 ]);
 
-export function isSupportedMediaType(mimeType: string): boolean {
-  return supportedMediaTypes.has(mimeType.toLowerCase());
+const extensionToMime: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+};
+
+const mimeAliases: Record<string, string> = {
+  "image/jpg": "image/jpeg",
+  "application/x-msword": "application/msword",
+  "application/vnd.ms-word": "application/msword",
+  "application/x-pdf": "application/pdf",
+  "audio/x-mpeg": "audio/mpeg",
+};
+
+export function resolveMediaMimeType(mimeType: string, filename?: string): string {
+  const baseMime = mimeType.split(";")[0]?.trim().toLowerCase() || "";
+  const canonical = mimeAliases[baseMime] ?? baseMime;
+  if (supportedMediaTypes.has(canonical)) {
+    return canonical;
+  }
+  const ext = filename ? path.extname(filename).toLowerCase() : "";
+  if (
+    ext &&
+    (!canonical ||
+      canonical === "application/octet-stream" ||
+      canonical === "binary/octet-stream" ||
+      (canonical === "application/zip" && ext === ".docx"))
+  ) {
+    const inferred = extensionToMime[ext];
+    if (inferred) return inferred;
+  }
+  return canonical;
+}
+
+export function isSupportedMediaType(mimeType: string, filename?: string): boolean {
+  return supportedMediaTypes.has(resolveMediaMimeType(mimeType, filename));
 }
 
 export function safeInlineFilename(filename: string): string {

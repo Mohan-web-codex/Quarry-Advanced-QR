@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type DragEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from "react";
 import JSZip from "jszip";
 import {
   API_BASE,
@@ -23,17 +29,24 @@ import {
   type BulkDraftRow,
 } from "../bulk-parser";
 import { buildSvg, downloadBlob, renderPngBlob } from "../qr-render";
+import { Icon } from "./Icons";
 
 type BulkApiResponse = {
   created: BulkCreatedItem[];
   errors: Array<{ rowIndex: number; label?: string; message: string }>;
 };
 
-export function BulkGenerator() {
+export function BulkGenerator({
+  onToast,
+}: {
+  onToast?: (message: string) => void;
+}) {
   const [rows, setRows] = useState<BulkDraftRow[]>(() =>
     parseCsvText(SAMPLE_BULK_CSV).slice(0, 2),
   );
-  const [sourceName, setSourceName] = useState("Starter rows (or drop a CSV / XLSX file)");
+  const [sourceName, setSourceName] = useState(
+    "Starter rows — drop a CSV or Excel sheet",
+  );
   const [dragging, setDragging] = useState(false);
 
   const [presets, setPresets] = useState<StylePreset[]>([]);
@@ -196,6 +209,8 @@ export function BulkGenerator() {
           { x: activeStyle.blend.offsetX, y: activeStyle.blend.offsetY },
           effectiveCtaLabel,
           activeStyle,
+          Boolean(activeStyle.transparentBg),
+          800,
         );
         zip.file(filename, svg);
       } else {
@@ -203,6 +218,9 @@ export function BulkGenerator() {
           item.shortUrl,
           effectiveCtaLabel,
           activeStyle,
+          null,
+          Boolean(activeStyle.transparentBg),
+          800,
         );
         zip.file(filename, pngBlob);
       }
@@ -274,13 +292,9 @@ export function BulkGenerator() {
       setLastZip({ blob: zipBlob, created });
       downloadBlob(zipBlob, "quarry-bulk-qrs.zip");
 
-      const errNote =
-        data.errors && data.errors.length > 0
-          ? ` (${data.errors.length} row${data.errors.length === 1 ? "" : "s"} had validation errors.)`
-          : "";
-      setNotice(
-        `Created ${created.length} dynamic QR${created.length === 1 ? "" : "s"} and downloaded quarry-bulk-qrs.zip.${errNote}`,
-      );
+      const msg = `Created ${created.length} dynamic QR${created.length === 1 ? "" : "s"} and downloaded ZIP.`;
+      setNotice(msg);
+      onToast?.(msg);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Bulk QR generation failed.",
@@ -291,29 +305,27 @@ export function BulkGenerator() {
   }
 
   return (
-    <div className="bulk-page">
-      <div className="workspace-heading">
+    <div className="q-view">
+      <div className="q-ph1">
         <div>
-          <h1>Bulk QR Generator</h1>
-          <p>
-            Upload a CSV or Excel sheet, review and edit rows inline, apply a
-            saved style, and download every QR in one ZIP archive.
+          <h2>Bulk generator</h2>
+          <p className="q-mut">
+            Upload a CSV or Excel sheet with label and targetUrl columns, edit
+            inline, and export a print-ready ZIP.
           </p>
         </div>
-        <div className="dashboard-header-actions">
-          <button
-            type="button"
-            className="button button-secondary"
-            onClick={downloadSampleCsv}
-          >
-            Download Sample CSV
+        <div className="q-row">
+          <button type="button" className="q-btn" onClick={downloadSampleCsv}>
+            <Icon name="download" size={16} />
+            Sample CSV
           </button>
           <button
             type="button"
-            className="button button-primary"
+            className="q-btn q-btn-pri"
             onClick={() => void generateAndDownloadZip()}
             disabled={busy || rows.length === 0}
           >
+            <Icon name="download" size={16} />
             {busy
               ? "Generating ZIP…"
               : `Generate ${validCount} QR${validCount === 1 ? "" : "s"} & ZIP`}
@@ -321,17 +333,14 @@ export function BulkGenerator() {
         </div>
       </div>
 
-      <div className="bulk-top-grid">
-        <section className="panel">
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">Step 01</span>
-              <h2>Upload CSV or Excel</h2>
-            </div>
-            <span className="step-count">{rows.length} rows</span>
+      <div className="q-grid2 q-mb-md">
+        <section className="q-card q-pn">
+          <div className="q-row-between q-mb-sm">
+            <h3>Spreadsheet source</h3>
+            <span className="q-mut q-tn">{rows.length} rows</span>
           </div>
           <label
-            className={`drop-zone bulk-drop-zone ${dragging ? "dragging" : ""}`}
+            className={`q-dz ${dragging ? "ov" : ""}`}
             onDragOver={(event) => {
               event.preventDefault();
               setDragging(true);
@@ -344,27 +353,24 @@ export function BulkGenerator() {
               accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               onChange={onFileInput}
             />
-            <strong>{sourceName}</strong>
-            <small>
-              Drag &amp; drop `.csv` or `.xlsx` with columns{" "}
-              <code>label</code>, <code>targetUrl</code>,{" "}
-              <code>customSlug</code>
-            </small>
-            <span className="drop-link">Choose spreadsheet</span>
+            <Icon name="upload" size={20} />
+            <div>
+              <strong>{sourceName}</strong>
+              <p className="q-mut">
+                Columns: label, targetUrl, customSlug (optional)
+              </p>
+            </div>
           </label>
         </section>
 
-        <section className="panel">
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">Step 02</span>
-              <h2>Batch Styling &amp; Export</h2>
-            </div>
-            <span className="step-count">{exportFormat}</span>
+        <section className="q-card q-pn">
+          <div className="q-row-between q-mb-sm">
+            <h3>Batch style &amp; export</h3>
+            <span className="q-tag">{exportFormat}</span>
           </div>
-          <div className="bulk-options-grid">
-            <label className="field">
-              <span>Saved Style Preset</span>
+          <div className="q-grid2">
+            <label className="q-field">
+              <span>Saved style preset</span>
               <select
                 value={selectedPresetId}
                 onChange={(event) => selectPreset(event.target.value)}
@@ -378,8 +384,8 @@ export function BulkGenerator() {
                 ))}
               </select>
             </label>
-            <label className="field">
-              <span>CTA Frame</span>
+            <label className="q-field">
+              <span>CTA frame</span>
               <select
                 value={ctaTemplate}
                 onChange={(event) =>
@@ -396,18 +402,19 @@ export function BulkGenerator() {
               </select>
             </label>
             {ctaTemplate === "CUSTOM" && (
-              <label className="field">
+              <label className="q-field">
                 <span>Custom CTA label</span>
                 <input
+                  type="text"
                   value={customCtaLabel}
                   onChange={(event) => setCustomCtaLabel(event.target.value)}
-                  placeholder="e.g. Open Guide"
+                  placeholder="Open Guide"
                   maxLength={32}
                 />
               </label>
             )}
-            <label className="field">
-              <span>Default Folder</span>
+            <label className="q-field">
+              <span>Default folder</span>
               <select
                 value={defaultFolderId}
                 onChange={(event) => setDefaultFolderId(event.target.value)}
@@ -421,19 +428,19 @@ export function BulkGenerator() {
                 ))}
               </select>
             </label>
-            <div className="field">
-              <span>Export Format</span>
-              <div className="bulk-format-toggle" role="group" aria-label="Bulk export format">
+            <div className="q-field">
+              <span>Format</span>
+              <div className="q-seg2" role="group" aria-label="Bulk export format">
                 <button
                   type="button"
-                  className={exportFormat === "PNG" ? "active" : ""}
+                  className={exportFormat === "PNG" ? "on" : ""}
                   onClick={() => setExportFormat("PNG")}
                 >
                   PNG
                 </button>
                 <button
                   type="button"
-                  className={exportFormat === "SVG" ? "active" : ""}
+                  className={exportFormat === "SVG" ? "on" : ""}
                   onClick={() => setExportFormat("SVG")}
                 >
                   SVG
@@ -445,63 +452,61 @@ export function BulkGenerator() {
       </div>
 
       {error && (
-        <div className="notice notice-error dashboard-notice" role="alert">
-          {error}
+        <div className="q-notice q-notice-err" role="alert">
+          <Icon name="x" size={16} />
+          <span>{error}</span>
         </div>
       )}
       {notice && (
-        <div className="notice notice-success dashboard-notice" role="status">
-          {notice}
+        <div className="q-notice q-notice-ok" role="status">
+          <Icon name="check" size={16} />
+          <span>{notice}</span>
         </div>
       )}
 
-      <section className="panel bulk-table-panel">
-        <div className="bulk-table-head">
+      <section className="q-card q-pn">
+        <div className="q-row-between q-mb-sm">
           <div>
-            <h2>Editable Preview Table</h2>
-            <small>
+            <h3>Preview table</h3>
+            <span className="q-mut q-tn">
               {validCount} valid · {invalidCount} needing attention
-            </small>
+            </span>
           </div>
-          <div className="dashboard-header-actions">
-            <button
-              type="button"
-              className="button button-secondary compact-button"
-              onClick={addBlankRow}
-            >
+          <div className="q-row">
+            <button type="button" className="q-btn q-btn-sm" onClick={addBlankRow}>
               + Add row
             </button>
             <button
               type="button"
-              className="button button-secondary compact-button"
+              className="q-btn q-btn-sm"
               onClick={() => {
                 setRows([]);
                 setLastZip(undefined);
               }}
               disabled={rows.length === 0}
             >
-              Clear table
+              Clear
             </button>
           </div>
         </div>
 
-        <div className="bulk-table-wrap">
-          <table className="bulk-table">
+        <div className="q-tw">
+          <table>
             <thead>
               <tr>
                 <th>#</th>
                 <th>Label</th>
                 <th>Target URL</th>
-                <th>Custom Slug</th>
+                <th>Custom slug</th>
                 <th>Folder</th>
                 <th>Status</th>
-                <th aria-label="Remove row" />
+                <th aria-label="Remove" />
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="bulk-empty-cell">
+                  <td colSpan={7} className="q-mut">
                     No rows loaded. Upload a CSV/XLSX file or click &ldquo;+ Add
                     row&rdquo;.
                   </td>
@@ -510,13 +515,14 @@ export function BulkGenerator() {
                 rows.map((row, index) => {
                   const rowError = rowStatuses[index];
                   return (
-                    <tr key={row.id} className={rowError ? "row-invalid" : ""}>
-                      <td className="bulk-index">{index + 1}</td>
+                    <tr key={row.id}>
+                      <td className="q-tn">{index + 1}</td>
                       <td>
                         <input
+                          type="text"
                           value={row.label}
-                          onChange={(event) =>
-                            updateRow(row.id, { label: event.target.value })
+                          onChange={(e) =>
+                            updateRow(row.id, { label: e.target.value })
                           }
                           placeholder="Campaign label"
                           aria-label={`Row ${index + 1} label`}
@@ -526,8 +532,8 @@ export function BulkGenerator() {
                         <input
                           type="url"
                           value={row.targetUrl}
-                          onChange={(event) =>
-                            updateRow(row.id, { targetUrl: event.target.value })
+                          onChange={(e) =>
+                            updateRow(row.id, { targetUrl: e.target.value })
                           }
                           placeholder="https://example.com/page"
                           aria-label={`Row ${index + 1} target URL`}
@@ -535,10 +541,11 @@ export function BulkGenerator() {
                       </td>
                       <td>
                         <input
+                          type="text"
                           value={row.customSlug}
-                          onChange={(event) =>
+                          onChange={(e) =>
                             updateRow(row.id, {
-                              customSlug: event.target.value.toLowerCase(),
+                              customSlug: e.target.value.toLowerCase(),
                             })
                           }
                           placeholder="optional-slug"
@@ -548,8 +555,8 @@ export function BulkGenerator() {
                       <td>
                         <select
                           value={row.folderId || defaultFolderId}
-                          onChange={(event) =>
-                            updateRow(row.id, { folderId: event.target.value })
+                          onChange={(e) =>
+                            updateRow(row.id, { folderId: e.target.value })
                           }
                           aria-label={`Row ${index + 1} folder`}
                         >
@@ -562,24 +569,20 @@ export function BulkGenerator() {
                         </select>
                       </td>
                       <td>
-                        {rowError ? (
-                          <span className="status-pill status-pill-bad">
-                            {rowError}
-                          </span>
-                        ) : (
-                          <span className="status-pill status-pill-good">
-                            Valid
-                          </span>
-                        )}
+                        <span
+                          className={`q-status ${rowError ? "q-status-bad" : "q-status-ok"}`}
+                        >
+                          {rowError || "Valid"}
+                        </span>
                       </td>
                       <td>
                         <button
                           type="button"
-                          className="text-danger-btn"
+                          className="q-btn q-btn-sm q-btn-dng"
                           onClick={() => removeRow(row.id)}
                           aria-label={`Remove row ${index + 1}`}
                         >
-                          ×
+                          Remove
                         </button>
                       </td>
                     </tr>
@@ -592,30 +595,29 @@ export function BulkGenerator() {
       </section>
 
       {lastZip && (
-        <section className="panel bulk-results-panel">
-          <div className="bulk-table-head">
+        <section className="q-card q-pn q-mt-md">
+          <div className="q-row-between q-mb-sm">
             <div>
-              <h2>Generated Batch ({lastZip.created.length})</h2>
-              <small>
-                Bundled into <code>quarry-bulk-qrs.zip</code> with{" "}
-                <code>quarry-bulk-summary.csv</code>.
-              </small>
+              <h3>Generated batch ({lastZip.created.length})</h3>
+              <span className="q-mut">
+                Bundled into quarry-bulk-qrs.zip with summary CSV
+              </span>
             </div>
             <button
               type="button"
-              className="button button-primary compact-button"
+              className="q-btn q-btn-pri q-btn-sm"
               onClick={() => downloadBlob(lastZip.blob, "quarry-bulk-qrs.zip")}
             >
               Download ZIP again
             </button>
           </div>
-          <div className="bulk-table-wrap">
-            <table className="bulk-table">
+          <div className="q-tw">
+            <table>
               <thead>
                 <tr>
                   <th>Label</th>
                   <th>Slug</th>
-                  <th>Short Link</th>
+                  <th>Short link</th>
                   <th>Destination</th>
                 </tr>
               </thead>
@@ -629,11 +631,15 @@ export function BulkGenerator() {
                       <code>/{item.slug}</code>
                     </td>
                     <td>
-                      <a href={`/q/${item.slug}`} target="_blank" rel="noreferrer">
+                      <a
+                        href={`/q/${item.slug}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
                         {item.shortUrl}
                       </a>
                     </td>
-                    <td className="bulk-dest-cell">{item.targetUrl}</td>
+                    <td>{item.targetUrl}</td>
                   </tr>
                 ))}
               </tbody>

@@ -30,6 +30,7 @@ import {
   type BulkRowError,
   type ValidatedBulkRow,
 } from "../lib/bulk.js";
+import { removeLocalObject } from "../storage/storage.js";
 
 export const qrsRouter = Router();
 
@@ -63,6 +64,7 @@ function baseResponse(qr: {
   slug: string;
   kind: string;
   title: string | null;
+  styleConfig?: unknown;
   createdAt: Date;
   updatedAt: Date;
 }) {
@@ -73,6 +75,7 @@ function baseResponse(qr: {
     kind: qr.kind,
     title: qr.title,
     publicUrl: isUpi ? null : publicUrl(qr.slug),
+    styleConfig: qr.styleConfig ?? null,
     createdAt: qr.createdAt,
     updatedAt: qr.updatedAt,
   };
@@ -311,20 +314,33 @@ qrsRouter.get("/analytics/summary", requireOwnerOrApiKey, async (req, res) => {
     qrIds.length > 0
       ? await prisma.scanEvent.findMany({
           where: { qrId: { in: qrIds } },
-          select: { ipHash: true, platform: true, scannedAt: true },
+          select: { ipHash: true, platform: true, city: true, scannedAt: true },
           orderBy: { scannedAt: "desc" },
           take: 100_000,
         })
       : [];
 
   const byPlatform: Record<string, number> = {};
+  const byCity: Record<string, number> = {};
   const byDay: Record<string, number> = {};
   for (const event of events) {
     const platform = event.platform ?? "unknown";
     byPlatform[platform] = (byPlatform[platform] ?? 0) + 1;
+    const city = event.city?.trim() || "Unknown";
+    byCity[city] = (byCity[city] ?? 0) + 1;
     const day = event.scannedAt.toISOString().slice(0, 10);
     byDay[day] = (byDay[day] ?? 0) + 1;
   }
+
+  const totalCityEvents = events.length || 1;
+  const topCities = Object.entries(byCity)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([city, count]) => ({
+      city,
+      count,
+      share: Math.round((count / totalCityEvents) * 100),
+    }));
 
   res.json({
     totalQrs: qrs.length,
@@ -332,6 +348,8 @@ qrsRouter.get("/analytics/summary", requireOwnerOrApiKey, async (req, res) => {
     loggedEvents: events.length,
     uniqueScans: new Set(events.map((e) => e.ipHash).filter(Boolean)).size,
     byPlatform,
+    byCity,
+    topCities,
     byDay,
     topQrs: qrs.slice(0, 10).map((q) => ({
       id: q.id,
@@ -358,10 +376,15 @@ qrsRouter.get("/", requireOwnerOrApiKey, async (req, res) => {
   const qrs = await prisma.qrCode.findMany({
     where: { userId: req.owner!.userId, ...folderFilter },
     orderBy: { createdAt: "desc" },
-    include: { folder: true },
+    include: { folder: true, bioPage: true, asset: true },
   });
   res.json(qrs.map((qr) => {
-    const parsedPayload = qr.kind === "URL" ? (JSON.parse(qr.payload) as { url?: string }) : null;
+    let parsedPayload: { url?: string; text?: string } | null = null;
+    try {
+      parsedPayload = JSON.parse(qr.payload) as { url?: string; text?: string };
+    } catch {
+      parsedPayload = null;
+    }
     return {
       ...baseResponse(qr),
       scanCount: qr.scanCount,
@@ -369,9 +392,27 @@ qrsRouter.get("/", requireOwnerOrApiKey, async (req, res) => {
       expiresAt: qr.expiresAt,
       disabled: Boolean(qr.disabledAt),
       pinProtected: Boolean(qr.pinHash),
-      defaultUrl: parsedPayload?.url ?? null,
+      defaultUrl: qr.kind === "URL" ? (parsedPayload?.url ?? null) : null,
+      text: qr.kind === "TEXT" ? (parsedPayload?.text ?? null) : null,
       folderId: qr.folderId,
       folder: qr.folder ? { id: qr.folder.id, name: qr.folder.name, color: qr.folder.color } : null,
+      bioPage: qr.bioPage
+        ? {
+            pageTitle: qr.bioPage.pageTitle,
+            bio: qr.bioPage.bio,
+            avatarUrl: qr.bioPage.avatarUrl,
+            themeColor: qr.bioPage.themeColor,
+            links: qr.bioPage.links,
+          }
+        : null,
+      asset: qr.asset
+        ? {
+            filename: qr.asset.originalName,
+            mimeType: qr.asset.mimeType,
+            bytes: qr.asset.byteSize,
+            sha256: qr.asset.sha256,
+          }
+        : null,
       routingRules: qr.routingRules,
     };
   }));
@@ -423,6 +464,7 @@ qrsRouter.post("/", qrCreateLimiter, async (req, res) => {
         userId: ownerId,
         folderId: requestedFolderId ?? null,
         routingRules: input.kind === "URL" && input.routingRules ? input.routingRules : Prisma.JsonNull,
+        styleConfig: input.styleConfig ?? Prisma.JsonNull,
         manageTokenHash,
         pinHash,
         expiresAt: input.expiresAt ?? null,
@@ -685,6 +727,12 @@ qrsRouter.patch("/:id", requireManager, async (req, res) => {
               : input.routingRules === null
                 ? Prisma.JsonNull
                 : input.routingRules,
+          styleConfig:
+            input.styleConfig === undefined
+              ? undefined
+              : input.styleConfig === null
+                ? Prisma.JsonNull
+                : input.styleConfig,
           expiresAt: input.expiresAt,
           maxScans: input.maxScans,
           pinHash,
@@ -741,15 +789,18 @@ qrsRouter.get("/:id/analytics", requireManager, async (req, res) => {
   const range = analyticsQuerySchema.parse(req.query);
   const events = await prisma.scanEvent.findMany({
     where: analyticsWhere(qr.id, range.from, range.to),
-    select: { ipHash: true, platform: true, scannedAt: true },
+    select: { ipHash: true, platform: true, city: true, scannedAt: true },
     orderBy: { scannedAt: "desc" },
     take: 100_000,
   });
   const byPlatform: Record<string, number> = {};
+  const byCity: Record<string, number> = {};
   const byDay: Record<string, number> = {};
   for (const event of events) {
     const platform = event.platform ?? "unknown";
     byPlatform[platform] = (byPlatform[platform] ?? 0) + 1;
+    const city = event.city?.trim() || "Unknown";
+    byCity[city] = (byCity[city] ?? 0) + 1;
     const day = event.scannedAt.toISOString().slice(0, 10);
     byDay[day] = (byDay[day] ?? 0) + 1;
   }
@@ -758,6 +809,20 @@ qrsRouter.get("/:id/analytics", requireManager, async (req, res) => {
     uniqueScans: new Set(events.map((event) => event.ipHash).filter(Boolean))
       .size,
     byPlatform,
+    byCity,
     byDay,
   });
+});
+
+qrsRouter.delete("/:id", requireManager, async (req, res) => {
+  const existing = await prisma.qrCode.findUnique({
+    where: { id: String(req.params.id) },
+    include: { asset: true },
+  });
+  if (!existing) throw new HttpError(404, "QR code not found", "QR_NOT_FOUND");
+  await prisma.qrCode.delete({ where: { id: existing.id } });
+  if (existing.asset) {
+    await removeLocalObject(existing.asset.storageKey).catch(() => undefined);
+  }
+  res.status(204).end();
 });

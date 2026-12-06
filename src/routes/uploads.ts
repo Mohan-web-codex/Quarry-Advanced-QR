@@ -1,7 +1,7 @@
 import { Router, type RequestHandler } from "express";
 import { prisma } from "../db.js";
 import { config } from "../config.js";
-import { assertUploadSize, isSupportedMediaType, safeInlineFilename } from "../lib/media.js";
+import { assertUploadSize, isSupportedMediaType, resolveMediaMimeType, safeInlineFilename } from "../lib/media.js";
 import { randomToken } from "../lib/security.js";
 import { uploadCreateSchema } from "../lib/validation.js";
 import { createUploadPlan, inspectStoredObject, newStorageKey, storeLocalStream } from "../storage/storage.js";
@@ -21,8 +21,8 @@ const uploadDailyLimiter = createRateLimiter({
 
 const handlePresignUpload: RequestHandler = async (req, res) => {
   const input = uploadCreateSchema.parse(req.body);
-  const mimeType = input.mimeType.toLowerCase();
-  if (!isSupportedMediaType(mimeType)) {
+  const mimeType = resolveMediaMimeType(input.mimeType, input.filename);
+  if (!isSupportedMediaType(mimeType, input.filename)) {
     throw new HttpError(
       415,
       "Unsupported media type. Allowed: PDF, DOC/DOCX, PNG/JPG/WEBP, MP3/WAV, MP4/WEBM.",

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { API_BASE, apiRequest } from "../api";
+import { Icon } from "./Icons";
 
 type ApiKeyRow = {
   id: string;
@@ -35,7 +36,11 @@ type WebhookTestResult = {
   error?: string;
 };
 
-export function DevelopersPage() {
+export function DevelopersPage({
+  onToast,
+}: {
+  onToast?: (message: string) => void;
+}) {
   const [keys, setKeys] = useState<ApiKeyRow[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,6 +93,15 @@ export function DevelopersPage() {
     void loadDeveloperState();
   }, [loadDeveloperState]);
 
+  useEffect(() => {
+    if (!keyModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKeyModalOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keyModalOpen]);
+
   async function createApiKey(event: React.FormEvent) {
     event.preventDefault();
     if (!keyName.trim()) {
@@ -134,6 +148,7 @@ export function DevelopersPage() {
       setKeys((current) => current.filter((item) => item.id !== key.id));
       if (revealedKey?.id === key.id) setRevealedKey(null);
       setNotice(`Revoked API key "${key.name}".`);
+      onToast?.("API key revoked");
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not revoke API key.",
@@ -213,88 +228,94 @@ export function DevelopersPage() {
   }
 
   function copyText(value: string, label: string) {
-    void navigator.clipboard
-      .writeText(value)
-      .then(() => setNotice(`Copied ${label} to clipboard.`));
+    void navigator.clipboard.writeText(value).then(() => {
+      const msg = `Copied ${label}.`;
+      setNotice(msg);
+      onToast?.(msg);
+    });
   }
 
   return (
-    <div className="developers-page">
-      <div className="workspace-heading">
+    <div className="q-view">
+      <div className="q-ph1">
         <div>
-          <h1>Developers (API)</h1>
-          <p>
-            Manage Bearer API keys for the `/api/v1/*` REST API and configure
-            HMAC-signed webhooks for real-time scan events.
+          <h2>API &amp; Webhooks</h2>
+          <p className="q-mut">
+            Generate Bearer keys for <code>/api/v1/*</code> and register
+            HMAC-SHA256 webhooks for scan events.
           </p>
         </div>
-        <div className="dashboard-header-actions">
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={() => {
-              setKeyModalError(undefined);
-              setRevealedKey(null);
-              setKeyName("");
-              setKeyModalOpen(true);
-            }}
-          >
-            + Create API Key
-          </button>
-        </div>
+        <button
+          type="button"
+          className="q-btn q-btn-pri"
+          onClick={() => {
+            setKeyModalError(undefined);
+            setRevealedKey(null);
+            setKeyName("");
+            setKeyModalOpen(true);
+          }}
+        >
+          + Generate API key
+        </button>
       </div>
 
       {error && (
-        <div className="notice notice-error dashboard-notice" role="alert">
-          {error}
+        <div className="q-notice q-notice-err" role="alert">
+          <Icon name="x" size={16} />
+          <span>{error}</span>
         </div>
       )}
       {notice && (
-        <div className="notice notice-success dashboard-notice" role="status">
-          {notice}
+        <div className="q-notice q-notice-ok" role="status">
+          <Icon name="check" size={16} />
+          <span>{notice}</span>
         </div>
       )}
 
-      <div className="dev-grid">
-        <section className="panel dev-panel">
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">Authentication</span>
-              <h2>Active API Keys</h2>
-            </div>
-            <span className="step-count">{keys.length} active</span>
+      <div className="q-grid2 q-mb-md">
+        <section className="q-card q-pn">
+          <div className="q-row-between q-mb-sm">
+            <h3>Active API keys</h3>
+            <span className="q-mut q-tn">{keys.length} active</span>
           </div>
 
-          <div className="bulk-table-wrap">
-            <table className="bulk-table dev-table">
+          {revealedKey && (
+            <div className="q-key-banner" role="status">
+              <div>
+                <strong>Copy your key now — shown once</strong>
+                <code>{revealedKey.key}</code>
+              </div>
+              <button
+                type="button"
+                className="q-btn q-btn-sm"
+                onClick={() => copyText(revealedKey.key, "API key")}
+              >
+                Copy
+              </button>
+            </div>
+          )}
+
+          <div className="q-tw">
+            <table>
               <thead>
                 <tr>
                   <th>Name</th>
-                  <th>Key Prefix</th>
-                  <th>Last Used</th>
-                  <th>Created</th>
-                  <th aria-label="Actions" />
+                  <th>Prefix</th>
+                  <th>Last used</th>
+                  <th aria-label="Revoke" />
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
-                  <>
-                    <tr>
-                      <td colSpan={5}>
-                        <div className="skeleton-line" />
-                      </td>
-                    </tr>
-                    <tr>
-                      <td colSpan={5}>
-                        <div className="skeleton-line" />
-                      </td>
-                    </tr>
-                  </>
+                  <tr>
+                    <td colSpan={4} className="q-mut">
+                      Loading API keys…
+                    </td>
+                  </tr>
                 ) : keys.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="bulk-empty-cell">
-                      No active API keys yet. Click &ldquo;+ Create API
-                      Key&rdquo; to generate one.
+                    <td colSpan={4} className="q-mut">
+                      No active API keys yet. Generate one to call /api/v1/qrs.
                     </td>
                   </tr>
                 ) : (
@@ -306,16 +327,15 @@ export function DevelopersPage() {
                       <td>
                         <code>{key.keyPrefix}••••</code>
                       </td>
-                      <td>
+                      <td className="q-tn">
                         {key.lastUsedAt
-                          ? new Date(key.lastUsedAt).toLocaleString()
+                          ? new Date(key.lastUsedAt).toLocaleDateString()
                           : "Never"}
                       </td>
-                      <td>{new Date(key.createdAt).toLocaleDateString()}</td>
-                      <td className="dev-action-cell">
+                      <td>
                         <button
                           type="button"
-                          className="text-danger-btn"
+                          className="q-btn q-btn-sm q-btn-dng"
                           onClick={() => void revokeKey(key)}
                         >
                           Revoke
@@ -329,76 +349,67 @@ export function DevelopersPage() {
           </div>
         </section>
 
-        <section className="panel dev-panel dev-quickstart-panel">
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">Quickstart</span>
-              <h2>REST API v1</h2>
-            </div>
+        <section className="q-card q-pn">
+          <div className="q-row-between q-mb-sm">
+            <h3>REST Quickstart</h3>
             <button
               type="button"
-              className="button button-secondary compact-button"
-              onClick={() => copyText(curlSnippet, "curl quickstart")}
+              className="q-btn q-btn-sm"
+              onClick={() => copyText(curlSnippet, "curl snippet")}
             >
+              <Icon name="copy" size={14} />
               Copy curl
             </button>
           </div>
-          <p className="muted dev-copy">
+          <p className="q-mut">
             Authenticate with <code>Authorization: Bearer qry_live_...</code>{" "}
             for <code>POST /api/v1/qrs</code>, <code>GET /api/v1/qrs</code>, and{" "}
             <code>GET /api/v1/qrs/:id/analytics</code>.
           </p>
-          <pre className="dev-code-block">
+          <pre className="q-pre">
             <code>{curlSnippet}</code>
           </pre>
         </section>
       </div>
 
-      <section className="panel dev-panel">
-        <div className="panel-heading">
+      <section className="q-card q-pn">
+        <div className="q-row-between q-mb-sm">
           <div>
-            <span className="eyebrow">Events</span>
-            <h2>Outgoing Webhooks</h2>
+            <h3>Outgoing webhooks</h3>
+            <p className="q-mut">
+              Async <code>qr.scanned</code> POST signed with{" "}
+              <code>X-Quarry-Signature</code> (5s timeout, 2 retries).
+            </p>
           </div>
-          <span className="step-count">5s timeout · 2 retries</span>
         </div>
-        <p className="muted dev-copy">
-          Receive async <code>qr.scanned</code> POST payloads signed with{" "}
-          <code>X-Quarry-Signature</code> (HMAC-SHA256) whenever a QR link is
-          resolved or scanned.
-        </p>
 
-        <form className="dev-webhook-form" onSubmit={createWebhook}>
+        <form className="q-webhook-row" onSubmit={createWebhook}>
           <input
             type="url"
             value={webhookUrl}
-            onChange={(event) => setWebhookUrl(event.target.value)}
+            onChange={(e) => setWebhookUrl(e.target.value)}
             placeholder="https://your-server.com/webhooks/quarry"
             aria-label="Webhook URL"
             required
           />
           <button
             type="submit"
-            className="button button-primary"
+            className="q-btn q-btn-pri"
             disabled={webhookBusy}
           >
-            {webhookBusy ? "Adding…" : "Add Webhook"}
+            {webhookBusy ? "Adding…" : "Add webhook"}
           </button>
         </form>
 
         {revealedSecret && (
-          <div className="dev-one-time-banner" role="status">
+          <div className="q-key-banner" role="status">
             <div>
               <strong>One-time Webhook Signing Secret</strong>
-              <p>
-                Verify <code>X-Quarry-Signature: sha256=...</code> using this
-                secret. It will not be shown in full again.
-              </p>
               <code>{revealedSecret.secret}</code>
             </div>
             <button
               type="button"
-              className="button button-secondary compact-button"
+              className="q-btn q-btn-sm"
               onClick={() => copyText(revealedSecret.secret, "webhook secret")}
             >
               Copy secret
@@ -406,22 +417,21 @@ export function DevelopersPage() {
           </div>
         )}
 
-        <div className="bulk-table-wrap">
-          <table className="bulk-table dev-table">
+        <div className="q-tw">
+          <table>
             <thead>
               <tr>
                 <th>Endpoint URL</th>
                 <th>Secret</th>
-                <th>Events</th>
-                <th>Last Test</th>
+                <th>Last test</th>
                 <th aria-label="Webhook actions" />
               </tr>
             </thead>
             <tbody>
               {webhooks.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="bulk-empty-cell">
-                    No outgoing webhooks configured yet.
+                  <td colSpan={4} className="q-mut">
+                    No outgoing webhooks registered yet.
                   </td>
                 </tr>
               ) : (
@@ -429,48 +439,41 @@ export function DevelopersPage() {
                   const testResult = testResults[wh.id];
                   return (
                     <tr key={wh.id}>
-                      <td className="bulk-dest-cell" title={wh.url}>
+                      <td>
                         <code>{wh.url}</code>
                       </td>
                       <td>
                         <code>{wh.secretPreview}</code>
                       </td>
                       <td>
-                        <span className="schedule-badge">
-                          {wh.events.join(", ")}
-                        </span>
-                      </td>
-                      <td>
                         {testResult ? (
                           <span
-                            className={`status-pill ${testResult.delivered ? "status-pill-good" : "status-pill-bad"}`}
+                            className={`q-status ${testResult.delivered ? "q-status-ok" : "q-status-bad"}`}
                           >
                             {testResult.delivered
                               ? `HTTP ${testResult.statusCode} · ${testResult.durationMs}ms`
                               : `${testResult.error || "Failed"} (${testResult.attempts}x)`}
                           </span>
                         ) : (
-                          <span className="muted">Not tested</span>
+                          <span className="q-mut">Not tested</span>
                         )}
                       </td>
-                      <td className="dev-action-cell">
-                        <div className="dev-row-actions">
+                      <td>
+                        <div className="q-row">
                           <button
                             type="button"
-                            className="button button-secondary compact-button"
+                            className="q-btn q-btn-sm"
                             onClick={() => void testWebhook(wh)}
                             disabled={testingWebhookId === wh.id}
                           >
-                            {testingWebhookId === wh.id
-                              ? "Testing…"
-                              : "Test Webhook"}
+                            {testingWebhookId === wh.id ? "Testing…" : "Test"}
                           </button>
                           <button
                             type="button"
-                            className="text-danger-btn"
+                            className="q-btn q-btn-sm q-btn-dng"
                             onClick={() => void deleteWebhook(wh)}
                           >
-                            Delete
+                            Remove
                           </button>
                         </div>
                       </td>
@@ -485,55 +488,52 @@ export function DevelopersPage() {
 
       {keyModalOpen && (
         <div
-          className="auth-backdrop"
+          className="q-modal-backdrop"
           role="presentation"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setKeyModalOpen(false);
           }}
         >
           <section
-            className="auth-card"
+            className="q-card q-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="create-key-title"
           >
-            <div className="panel-heading">
-              <div>
-                <span className="eyebrow">Developer API</span>
-                <h2 id="create-key-title">
-                  {revealedKey ? "Save your API key" : "Create API Key"}
-                </h2>
-              </div>
+            <div className="q-row-between q-mb-sm">
+              <h3 id="create-key-title">
+                {revealedKey ? "Save your API key" : "Create API key"}
+              </h3>
               <button
                 type="button"
-                className="icon-button"
+                className="q-btn q-btn-sm"
                 onClick={() => setKeyModalOpen(false)}
-                aria-label="Close API key modal"
+                aria-label="Close modal"
               >
-                ×
+                <Icon name="x" size={14} />
               </button>
             </div>
 
             {revealedKey ? (
-              <div className="dev-key-reveal">
-                <div className="notice notice-error" role="alert">
-                  Copy this raw API key now. Quarry stores only its SHA-256 hash
-                  and will never show it again.
-                </div>
-                <div className="dev-key-box">
+              <div className="q-form-stack">
+                <p className="q-mut">
+                  Copy this raw key now. Quarry stores only its SHA-256 hash and
+                  will never show it again.
+                </p>
+                <div className="q-key-banner">
                   <code>{revealedKey.key}</code>
                 </div>
-                <div className="dev-modal-actions">
+                <div className="q-row-between">
                   <button
                     type="button"
-                    className="button button-primary"
+                    className="q-btn q-btn-pri"
                     onClick={() => copyText(revealedKey.key, "API key")}
                   >
                     Copy key
                   </button>
                   <button
                     type="button"
-                    className="button button-secondary"
+                    className="q-btn"
                     onClick={() => setKeyModalOpen(false)}
                   >
                     Done
@@ -541,16 +541,13 @@ export function DevelopersPage() {
                 </div>
               </div>
             ) : (
-              <form className="auth-form" onSubmit={createApiKey}>
-                <p className="muted">
-                  Keys use Bearer authentication and scope access to QR codes
-                  created under this workspace.
-                </p>
-                <label className="field">
+              <form className="q-form-stack" onSubmit={createApiKey}>
+                <label className="q-field">
                   <span>Key name</span>
                   <input
+                    type="text"
                     value={keyName}
-                    onChange={(event) => setKeyName(event.target.value)}
+                    onChange={(e) => setKeyName(e.target.value)}
                     placeholder="Production Backend"
                     maxLength={80}
                     autoFocus
@@ -558,16 +555,16 @@ export function DevelopersPage() {
                   />
                 </label>
                 {keyModalError && (
-                  <div className="notice notice-error" role="alert">
+                  <div className="q-notice q-notice-err" role="alert">
                     {keyModalError}
                   </div>
                 )}
                 <button
                   type="submit"
-                  className="button button-primary button-wide"
+                  className="q-btn q-btn-pri q-btn-wide"
                   disabled={keyBusy}
                 >
-                  {keyBusy ? "Generating…" : "Generate API Key"}
+                  {keyBusy ? "Generating…" : "Generate API key"}
                 </button>
               </form>
             )}

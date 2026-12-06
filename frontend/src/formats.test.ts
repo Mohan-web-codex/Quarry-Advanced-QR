@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildVCard, buildWhatsAppLink } from "./formats";
+import { buildVCard, buildWhatsAppLink, parseVCardText } from "./formats";
 
 test("buildVCard emits a scanner-friendly vCard 3.0 payload", () => {
   const payload = buildVCard({
@@ -18,6 +18,27 @@ test("buildVCard emits a scanner-friendly vCard 3.0 payload", () => {
   assert.match(payload, /ORG:Analytical Engines\\, Research/);
   assert.match(payload, /item1\.X-ABLabel:LinkedIn/);
   assert.match(payload, /END:VCARD$/);
+});
+
+test("parseVCardText parses visiting card fields including title, bio, and socials", () => {
+  const payload = buildVCard({
+    fullName: "Aisha Khan",
+    phone: "+91 98000 00000",
+    email: "aisha@example.com",
+    companyRole: "Cafe Luna",
+    jobTitle: "Design Lead",
+    address: "Indiranagar, Bengaluru",
+    bio: "Brand and print systems.",
+    website: "https://example.com",
+    linkedin: "https://linkedin.com/in/aisha",
+    instagram: "@cafeluna",
+    xHandle: "@aisha_k",
+  });
+  const parsed = parseVCardText(payload);
+  assert.equal(parsed.fullName, "Aisha Khan");
+  assert.equal(parsed.jobTitle, "Design Lead");
+  assert.equal(parsed.instagram, "cafeluna");
+  assert.equal(parsed.xHandle, "aisha_k");
 });
 
 test("buildWhatsAppLink strips phone punctuation and encodes the message", () => {

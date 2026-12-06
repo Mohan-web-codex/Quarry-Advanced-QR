@@ -30,3 +30,24 @@ test("createQrSchema rejects non-http bio links", () => {
     }),
   );
 });
+
+test("createQrSchema persists optional styleConfig with rounded/form settings", () => {
+  const parsed = createQrSchema.parse({
+    kind: "URL",
+    url: "https://example.com/menu",
+    styleConfig: {
+      darkColor: "#14171f",
+      lightColor: "#ffe97a",
+      dotStyle: "rounded",
+      cornerStyle: "locked",
+      frameStyle: "OPEN_MENU",
+      customCtaLabel: "",
+      transparentBg: false,
+      imageMode: "form",
+      blend: { opacity: 0.22, scale: 1, offsetX: 0, offsetY: 0 },
+    },
+  });
+  assert.equal(parsed.kind, "URL");
+  assert.equal(parsed.styleConfig?.dotStyle, "rounded");
+  assert.equal(parsed.styleConfig?.imageMode, "form");
+});
