@@ -117,8 +117,12 @@ export function colorContrastRatio(hexA: string, hexB: string): number {
   return (Math.max(lumA, lumB) + 0.05) / (Math.min(lumA, lumB) + 0.05);
 }
 
-function readableBannerTextColor(bgHex: string): string {
+export function contrastTextColor(bgHex: string): string {
   return hexLuminance(bgHex) > 0.42 ? "#14171f" : "#ffffff";
+}
+
+function readableBannerTextColor(bgHex: string): string {
+  return contrastTextColor(bgHex);
 }
 
 function hexToUnitRgb(hex: string): [number, number, number] {
@@ -148,7 +152,7 @@ function isFinderArea(row: number, col: number, size: number): boolean {
   );
 }
 
-function drawRoundedRectPath(
+function addRoundedRectSubpath(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -157,7 +161,6 @@ function drawRoundedRectPath(
   r: number,
 ) {
   const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
   if (typeof ctx.roundRect === "function") {
     ctx.roundRect(x, y, w, h, radius);
   } else {
@@ -172,6 +175,18 @@ function drawRoundedRectPath(
     ctx.quadraticCurveTo(x, y, x + radius, y);
     ctx.closePath();
   }
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath();
+  addRoundedRectSubpath(ctx, x, y, w, h, r);
 }
 
 function drawFinder(
@@ -275,10 +290,9 @@ export function renderComposite(
     ctx.fillStyle = styleConfig.darkColor;
     if (effectiveTransparent) {
       ctx.beginPath();
-      drawRoundedRectPath(ctx, 0, 0, g.width, g.height, g.width * 0.055);
+      addRoundedRectSubpath(ctx, 0, 0, g.width, g.height, g.width * 0.055);
       // Cut out inner QR box so background remains transparent when exported
-      ctx.moveTo(g.boxX + g.width * 0.028, g.boxY);
-      ctx.rect(g.boxX, g.boxY, g.boxSize, g.boxSize);
+      addRoundedRectSubpath(ctx, g.boxX, g.boxY, g.boxSize, g.boxSize, g.width * 0.03);
       ctx.fill("evenodd");
     } else {
       drawRoundedRectPath(ctx, 0, 0, g.width, g.height, g.width * 0.055);
@@ -372,7 +386,7 @@ export function renderComposite(
         ctx.arc(
           px + g.cell * 0.5,
           py + g.cell * 0.5,
-          g.cell * 0.43,
+          g.cell * 0.47,
           0,
           Math.PI * 2,
         );
@@ -621,8 +635,10 @@ export function buildSvg(
     const outerRx = (g.width * 0.055).toFixed(2);
     const innerRx = (g.width * 0.03).toFixed(2);
     if (effectiveTransparent) {
+      const ir = Number(innerRx);
+      const iw = (g.boxSize - ir * 2).toFixed(2);
       parts.push(
-        `<path fill-rule="evenodd" fill="${styleConfig.darkColor}" d="M${outerRx} 0h${(g.width - Number(outerRx) * 2).toFixed(2)}a${outerRx} ${outerRx} 0 0 1 ${outerRx} ${outerRx}v${(g.height - Number(outerRx) * 2).toFixed(2)}a${outerRx} ${outerRx} 0 0 1 -${outerRx} ${outerRx}h-${(g.width - Number(outerRx) * 2).toFixed(2)}a${outerRx} ${outerRx} 0 0 1 -${outerRx} -${outerRx}v-${(g.height - Number(outerRx) * 2).toFixed(2)}a${outerRx} ${outerRx} 0 0 1 ${outerRx} -${outerRx}z M${g.boxX} ${g.boxY}h${g.boxSize}v${g.boxSize}h-${g.boxSize}z"/>`,
+        `<path fill-rule="evenodd" fill="${styleConfig.darkColor}" d="M${outerRx} 0h${(g.width - Number(outerRx) * 2).toFixed(2)}a${outerRx} ${outerRx} 0 0 1 ${outerRx} ${outerRx}v${(g.height - Number(outerRx) * 2).toFixed(2)}a${outerRx} ${outerRx} 0 0 1 -${outerRx} ${outerRx}h-${(g.width - Number(outerRx) * 2).toFixed(2)}a${outerRx} ${outerRx} 0 0 1 -${outerRx} -${outerRx}v-${(g.height - Number(outerRx) * 2).toFixed(2)}a${outerRx} ${outerRx} 0 0 1 ${outerRx} -${outerRx}z M${(g.boxX + ir).toFixed(2)} ${g.boxY}h${iw}a${innerRx} ${innerRx} 0 0 1 ${innerRx} ${innerRx}v${iw}a${innerRx} ${innerRx} 0 0 1 -${innerRx} ${innerRx}h-${iw}a${innerRx} ${innerRx} 0 0 1 -${innerRx} -${innerRx}v-${iw}a${innerRx} ${innerRx} 0 0 1 ${innerRx} -${innerRx}z"/>`,
       );
     } else {
       parts.push(
@@ -683,7 +699,7 @@ export function buildSvg(
 
       if (styleConfig.dotStyle === "dot") {
         parts.push(
-          `<circle cx="${(px + g.cell * 0.5).toFixed(2)}" cy="${(py + g.cell * 0.5).toFixed(2)}" r="${(g.cell * 0.43).toFixed(2)}" fill="${styleConfig.darkColor}"/>`,
+          `<circle cx="${(px + g.cell * 0.5).toFixed(2)}" cy="${(py + g.cell * 0.5).toFixed(2)}" r="${(g.cell * 0.47).toFixed(2)}" fill="${styleConfig.darkColor}"/>`,
         );
       } else if (styleConfig.dotStyle === "rounded") {
         parts.push(
@@ -770,6 +786,13 @@ function renderClippedImageToPngDataUrl(
   return c.toDataURL("image/png");
 }
 
+function roundedRectSvgPath(width: number, height: number, radius: number): string {
+  const r = Math.min(radius, width / 2, height / 2);
+  const w = width - r * 2;
+  const h = height - r * 2;
+  return `M ${r.toFixed(3)} 0 H ${(r + w).toFixed(3)} A ${r.toFixed(3)} ${r.toFixed(3)} 0 0 1 ${width.toFixed(3)} ${r.toFixed(3)} V ${(r + h).toFixed(3)} A ${r.toFixed(3)} ${r.toFixed(3)} 0 0 1 ${(r + w).toFixed(3)} ${height.toFixed(3)} H ${r.toFixed(3)} A ${r.toFixed(3)} ${r.toFixed(3)} 0 0 1 0 ${(r + h).toFixed(3)} V ${r.toFixed(3)} A ${r.toFixed(3)} ${r.toFixed(3)} 0 0 1 ${r.toFixed(3)} 0 Z`;
+}
+
 export async function buildPdf(
   value: string,
   image: HTMLImageElement | null,
@@ -790,7 +813,8 @@ export async function buildPdf(
   const originLeft = (612 - g.width) / 2;
   const originTop = 120;
 
-  const [pr, pg, pb] = hexToUnitRgb(styleConfig.lightColor);
+  const effectivePaperHex = styleConfig.transparentBg ? "#ffffff" : styleConfig.lightColor;
+  const [pr, pg, pb] = hexToUnitRgb(effectivePaperHex);
   const [ir, ig, ib] = hexToUnitRgb(styleConfig.darkColor);
   const paper = rgb(pr, pg, pb);
   const ink = rgb(ir, ig, ib);
@@ -847,6 +871,14 @@ export async function buildPdf(
     }
   }
 
+  const roundedDotSvg =
+    styleConfig.dotStyle === "rounded"
+      ? roundedRectSvgPath(g.cell + 0.14, g.cell + 0.14, g.cell * 0.32)
+      : "";
+  const formDotSvg = isFormMode
+    ? roundedRectSvgPath(g.cell * 0.92, g.cell * 0.92, g.cell * 0.3)
+    : "";
+
   for (let row = 0; row < matrix.size; row += 1) {
     for (let col = 0; col < matrix.size; col += 1) {
       if (isFinderArea(row, col, matrix.size)) continue;
@@ -860,13 +892,12 @@ export async function buildPdf(
         const r = Math.round(formCols[idx] * darkMult) / 255;
         const gr = Math.round(formCols[idx + 1] * darkMult) / 255;
         const b = Math.round(formCols[idx + 2] * darkMult) / 255;
-        rect(
-          px + g.cell * 0.04,
-          py + g.cell * 0.04,
-          g.cell * 0.92,
-          g.cell * 0.92,
-          rgb(r, gr, b),
-        );
+        page.drawSvgPath(formDotSvg, {
+          x: originLeft + px + g.cell * 0.04,
+          y: 792 - (originTop + py + g.cell * 0.04),
+          color: rgb(r, gr, b),
+          borderWidth: 0,
+        });
         continue;
       }
 
@@ -874,8 +905,15 @@ export async function buildPdf(
         page.drawCircle({
           x: originLeft + px + g.cell * 0.5,
           y: 792 - (originTop + py + g.cell * 0.5),
-          size: g.cell * 0.43,
+          size: g.cell * 0.47,
           color: ink,
+        });
+      } else if (styleConfig.dotStyle === "rounded") {
+        page.drawSvgPath(roundedDotSvg, {
+          x: originLeft + px,
+          y: 792 - (originTop + py),
+          color: ink,
+          borderWidth: 0,
         });
       } else {
         rect(px, py, g.cell + 0.12, g.cell + 0.12, ink);

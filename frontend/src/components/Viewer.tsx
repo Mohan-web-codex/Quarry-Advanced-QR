@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { API_BASE, apiRequest } from "../api";
 import { parseVCardText } from "../formats";
-import { downloadBlob } from "../qr-render";
+import { contrastTextColor, downloadBlob } from "../qr-render";
 import { BrandLogo, Icon } from "./Icons";
 
 type Manifest = {
@@ -57,6 +57,7 @@ function MediaPreview({ media }: { media: NonNullable<Manifest["media"]> }) {
 }
 
 function BioViewer({ bio }: { bio: NonNullable<Manifest["bio"]> }) {
+  const btnInk = contrastTextColor(bio.themeColor);
   return (
     <div
       className="q-bio-viewer"
@@ -73,6 +74,7 @@ function BioViewer({ bio }: { bio: NonNullable<Manifest["bio"]> }) {
         {bio.links.map((link) => (
           <a
             className="q-bio-viewer-btn"
+            style={{ color: btnInk }}
             key={link.id || link.url}
             href={link.url}
             target="_blank"
@@ -143,6 +145,37 @@ function VCardViewer({ rawText }: { rawText: string }) {
           </a>
         )}
       </div>
+      {(card.linkedin || card.instagram || card.xHandle) && (
+        <div className="q-vso">
+          {card.linkedin && (
+            <a
+              href={/^https?:\/\//i.test(card.linkedin) ? card.linkedin : `https://${card.linkedin}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              LinkedIn
+            </a>
+          )}
+          {card.instagram && (
+            <a
+              href={`https://instagram.com/${card.instagram.replace(/^@/, "")}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Instagram
+            </a>
+          )}
+          {card.xHandle && (
+            <a
+              href={`https://x.com/${card.xHandle.replace(/^@/, "")}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              X
+            </a>
+          )}
+        </div>
+      )}
     </div>
   );
 }

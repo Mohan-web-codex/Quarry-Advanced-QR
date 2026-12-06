@@ -298,7 +298,12 @@ export function TemplatesView({
         body.customSlug = draft.customSlug.trim().toLowerCase();
       }
       if (qr.kind === "URL" && draft.url.trim()) {
-        body.url = draft.url.trim();
+        const rawUrl = draft.url.trim();
+        body.url = /^[a-z][a-z0-9+.-]*:/i.test(rawUrl)
+          ? rawUrl
+          : rawUrl.includes(".")
+            ? `https://${rawUrl}`
+            : rawUrl;
         const ruleDraft = schedules[qr.id];
         body.routingRules =
           ruleDraft && ruleDraft.rules.length > 0 ? ruleDraft : null;

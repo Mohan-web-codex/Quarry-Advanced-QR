@@ -137,18 +137,22 @@ export function AnalyticsPage({
   const chartGeometry = useMemo(() => {
     const W = 640;
     const H = 220;
+    const padX = 24;
+    const padTop = 18;
+    const padBot = 30;
     const max = Math.max(1, ...daySeries.map((d) => d.count)) * 1.15;
     const px = (i: number) =>
-      20 + (daySeries.length > 1 ? (i * (W - 40)) / (daySeries.length - 1) : 0);
-    const py = (v: number) => H - 28 - (v / max) * (H - 52);
+      padX + (daySeries.length > 1 ? (i * (W - padX * 2)) / (daySeries.length - 1) : 0);
+    const py = (v: number) => H - padBot - (v / max) * (H - padTop - padBot);
     const points = daySeries.map((d, i) => ({
       ...d,
       x: px(i),
       y: py(d.count),
     }));
     const polyPts = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-    const areaPts = `${px(0).toFixed(1)},${H - 28} ${polyPts} ${px(points.length - 1).toFixed(1)},${H - 28}`;
-    return { W, H, points, polyPts, areaPts };
+    const areaPts = `${px(0).toFixed(1)},${H - padBot} ${polyPts} ${px(points.length - 1).toFixed(1)},${H - padBot}`;
+    const guides = [0.25, 0.5, 0.75].map((ratio) => H - padBot - ratio * (H - padTop - padBot));
+    return { W, H, padX, padBot, points, polyPts, areaPts, guides };
   }, [daySeries]);
 
   const topPlatform = platformRows[0]?.label ?? "—";
@@ -326,6 +330,18 @@ export function AnalyticsPage({
                       <stop offset="100%" stopColor="#5a4bf2" stopOpacity="0" />
                     </linearGradient>
                   </defs>
+                  {chartGeometry.guides.map((gy, idx) => (
+                    <line
+                      key={idx}
+                      x1={chartGeometry.padX}
+                      x2={chartGeometry.W - chartGeometry.padX}
+                      y1={gy}
+                      y2={gy}
+                      stroke="rgba(20,23,31,0.07)"
+                      strokeWidth="1"
+                      strokeDasharray="4 4"
+                    />
+                  ))}
                   <polygon
                     className="q-ar2"
                     points={chartGeometry.areaPts}
@@ -333,30 +349,51 @@ export function AnalyticsPage({
                   />
                   <polyline
                     className="q-ln"
-                    pathLength={1}
                     points={chartGeometry.polyPts}
                     fill="none"
                     stroke="#14171f"
-                    strokeWidth="3.5"
+                    strokeWidth="3.2"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-                  {chartGeometry.points.map((pt) => (
-                    <circle
-                      key={pt.day}
-                      cx={pt.x}
-                      cy={pt.y}
-                      r={7}
-                      fill="#14171f"
-                      fillOpacity={0.01}
-                      onPointerEnter={() =>
-                        setHoverPoint({
-                          x: (pt.x / chartGeometry.W) * 100,
-                          y: (pt.y / chartGeometry.H) * 100,
-                          label: `${pt.count} scans · ${pt.shortDay}`,
-                        })
-                      }
-                    />
+                  {chartGeometry.points.map((pt, idx) => (
+                    <g key={pt.day}>
+                      <circle cx={pt.x} cy={pt.y} r={3.5} fill="#14171f" />
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={10}
+                        fill="#14171f"
+                        fillOpacity={0.001}
+                        onPointerEnter={() =>
+                          setHoverPoint({
+                            x: (pt.x / chartGeometry.W) * 100,
+                            y: (pt.y / chartGeometry.H) * 100,
+                            label: `${pt.count} scans · ${pt.shortDay}`,
+                          })
+                        }
+                      />
+                      {(idx === 0 ||
+                        idx === Math.floor(chartGeometry.points.length / 2) ||
+                        idx === chartGeometry.points.length - 1) && (
+                        <text
+                          x={pt.x}
+                          y={chartGeometry.H - 8}
+                          textAnchor={
+                            idx === 0
+                              ? "start"
+                              : idx === chartGeometry.points.length - 1
+                                ? "end"
+                                : "middle"
+                          }
+                          fontSize="11"
+                          fontWeight="600"
+                          fill="#566074"
+                        >
+                          {pt.shortDay}
+                        </text>
+                      )}
+                    </g>
                   ))}
                 </svg>
                 {hoverPoint && (

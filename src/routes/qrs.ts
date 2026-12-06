@@ -304,6 +304,7 @@ qrsRouter.get("/analytics/summary", requireOwnerOrApiKey, async (req, res) => {
       kind: true,
       title: true,
       scanCount: true,
+      pinHash: true,
       createdAt: true,
       disabledAt: true,
       folder: { select: { id: true, name: true, color: true } },
@@ -359,6 +360,7 @@ qrsRouter.get("/analytics/summary", requireOwnerOrApiKey, async (req, res) => {
       publicUrl: publicUrl(q.slug),
       scanCount: q.scanCount,
       disabled: Boolean(q.disabledAt),
+      pinProtected: Boolean(q.pinHash),
       folder: q.folder,
       createdAt: q.createdAt,
     })),
@@ -650,6 +652,19 @@ qrsRouter.patch("/:id", requireManager, async (req, res) => {
       "Only media QRs can swap an upload",
       "MEDIA_UPLOAD_MISMATCH",
     );
+  const hasBioUpdate =
+    input.pageTitle !== undefined ||
+    input.bio !== undefined ||
+    input.avatarUrl !== undefined ||
+    input.themeColor !== undefined ||
+    input.links !== undefined;
+  if (hasBioUpdate && existing.kind !== "BIO") {
+    throw new HttpError(
+      400,
+      "Bio page fields are only available for BIO QRs",
+      "BIO_KIND_MISMATCH",
+    );
+  }
   if (input.routingRules !== undefined && existing.kind !== "URL")
     throw new HttpError(
       400,
@@ -746,6 +761,19 @@ qrsRouter.patch("/:id", requireManager, async (req, res) => {
         include: { asset: true },
       });
 
+      if (hasBioUpdate) {
+        await tx.bioPage.update({
+          where: { qrId: existing.id },
+          data: {
+            pageTitle: input.pageTitle,
+            bio: input.bio,
+            avatarUrl: input.avatarUrl,
+            themeColor: input.themeColor,
+            links: input.links,
+          },
+        });
+      }
+
       if (assetUpdate) {
         await tx.asset.upsert({
           where: { qrId: existing.id },
@@ -754,7 +782,13 @@ qrsRouter.patch("/:id", requireManager, async (req, res) => {
         });
         return tx.qrCode.findUniqueOrThrow({
           where: { id: existing.id },
-          include: { asset: true },
+          include: { asset: true, bioPage: true },
+        });
+      }
+      if (hasBioUpdate) {
+        return tx.qrCode.findUniqueOrThrow({
+          where: { id: existing.id },
+          include: { asset: true, bioPage: true },
         });
       }
       return saved;

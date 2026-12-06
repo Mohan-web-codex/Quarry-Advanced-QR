@@ -31,6 +31,7 @@ import {
 import {
   buildPdf,
   buildSvg,
+  contrastTextColor,
   downloadBlob,
   renderComposite,
   renderPngBlob,
@@ -107,6 +108,32 @@ type CreateResult = {
   manageToken?: string;
 };
 
+function normalizeInputUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return trimmed;
+  return trimmed.includes(".") ? `https://${trimmed}` : trimmed;
+}
+
+function isValidHttpUrl(raw: string): boolean {
+  const normalized = normalizeInputUrl(raw);
+  if (!/^https?:\/\//i.test(normalized)) return false;
+  try {
+    const parsed = new URL(normalized);
+    return ["http:", "https:"].includes(parsed.protocol) && parsed.hostname.includes(".");
+  } catch {
+    return false;
+  }
+}
+
+function toLocalDatetimeValue(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function safeHttpHref(url: string): string {
   const trimmed = url.trim();
   if (!trimmed) return "#";
@@ -180,6 +207,10 @@ export function StudioView({
   });
 
   const [pin, setPin] = useState("");
+  const [clearPin, setClearPin] = useState(false);
+  const [editingPinProtected, setEditingPinProtected] = useState(false);
+  const [editingAssetName, setEditingAssetName] = useState("");
+  const [editingTab, setEditingTab] = useState<StudioTab | null>(null);
   const [maxScans, setMaxScans] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
   const [routingRules, setRoutingRules] = useState<RoutingRules | null>(null);
@@ -200,6 +231,8 @@ export function StudioView({
   const [quickTemplateIdx, setQuickTemplateIdx] = useState(0);
 
   const [colorPopover, setColorPopover] = useState<"fg" | "bg" | null>(null);
+  const [fgHexDraft, setFgHexDraft] = useState(defaultStyleConfig.darkColor);
+  const [bgHexDraft, setBgHexDraft] = useState(defaultStyleConfig.lightColor);
   const [score, setScore] = useState(100);
   const [busy, setBusy] = useState(false);
   const [editingQrId, setEditingQrId] = useState<string | null>(null);
@@ -207,6 +240,7 @@ export function StudioView({
   const [error, setError] = useState<string>();
   const [draggingPreview, setDraggingPreview] = useState(false);
 
+  const colorRowRef = useRef<HTMLDivElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const previewDragRef = useRef<{
     pointerId: number;
@@ -239,6 +273,13 @@ export function StudioView({
       setCustomSlug(qr.slug);
       setSelectedFolderId(qr.folderId || "");
       setRoutingRules(qr.routingRules ?? null);
+      setMaxScans(qr.maxScans ? String(qr.maxScans) : "");
+      setExpiresAt(toLocalDatetimeValue(qr.expiresAt));
+      setPin("");
+      setClearPin(false);
+      setEditingPinProtected(Boolean(qr.pinProtected));
+      setEditingAssetName(qr.asset?.filename || "");
+      setMediaFile(null);
       if (qr.styleConfig) {
         setStyleConfig({
           ...defaultStyleConfig,
@@ -251,6 +292,7 @@ export function StudioView({
       }
       if (qr.kind === "BIO" && qr.bioPage) {
         setTab("BIO");
+        setEditingTab("BIO");
         setBioPage({
           pageTitle: qr.bioPage.pageTitle,
           bio: qr.bioPage.bio || "",
@@ -266,11 +308,14 @@ export function StudioView({
         );
       } else if (qr.kind === "TEXT" && qr.text?.startsWith("BEGIN:VCARD")) {
         setTab("VCARD");
+        setEditingTab("VCARD");
         setVcard(parseVCardText(qr.text));
       } else if (qr.kind === "MEDIA") {
         setTab("MEDIA");
+        setEditingTab("MEDIA");
       } else {
         setTab("URL");
+        setEditingTab("URL");
         setUrl(qr.defaultUrl || qr.publicUrl || "");
       }
       if (qr.publicUrl) {
@@ -287,6 +332,13 @@ export function StudioView({
     }
 
     setEditingQrId(null);
+    setEditingTab(null);
+    setEditingAssetName("");
+    setEditingPinProtected(false);
+    setClearPin(false);
+    setMaxScans("");
+    setExpiresAt("");
+    setPin("");
     if (incomingSeed.tab) setTab(incomingSeed.tab);
     if (incomingSeed.url !== undefined) setUrl(incomingSeed.url);
     if (incomingSeed.title !== undefined) setTitle(incomingSeed.title);
@@ -378,7 +430,16 @@ export function StudioView({
   }, [customSlug]);
 
   const previewPayload = useMemo(() => {
-    if (savedResult?.qrCodeText && tab !== "VCARD" && tab !== "WHATSAPP") {
+    const slugModified =
+      Boolean(savedResult?.slug) &&
+      customSlug.trim() !== "" &&
+      customSlug.trim().toLowerCase() !== savedResult?.slug;
+    if (
+      savedResult?.qrCodeText &&
+      !slugModified &&
+      tab !== "VCARD" &&
+      tab !== "WHATSAPP"
+    ) {
       return savedResult.qrCodeText;
     }
     if (tab === "VCARD") {
@@ -395,7 +456,7 @@ export function StudioView({
       if (customSlug.trim()) {
         return `${window.location.origin}/q/${previewSlug}`;
       }
-      return url.trim() || `${window.location.origin}/q/${previewSlug}`;
+      return normalizeInputUrl(url) || `${window.location.origin}/q/${previewSlug}`;
     }
     return `${window.location.origin}/q/${previewSlug}`;
   }, [
@@ -447,14 +508,31 @@ export function StudioView({
     return () => window.removeEventListener("blur", clear);
   }, []);
 
+  useEffect(() => {
+    setFgHexDraft(styleConfig.darkColor);
+    setBgHexDraft(styleConfig.lightColor);
+  }, [styleConfig.darkColor, styleConfig.lightColor, colorPopover]);
+
   // Close color popover on Escape or outside click
   useEffect(() => {
     if (!colorPopover) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setColorPopover(null);
     };
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        colorRowRef.current &&
+        !colorRowRef.current.contains(e.target as Node)
+      ) {
+        setColorPopover(null);
+      }
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
   }, [colorPopover]);
 
   const updateBlend = useCallback(
@@ -570,7 +648,7 @@ export function StudioView({
     );
 
   const canSave = useMemo(() => {
-    if (tab === "URL") return /^https?:\/\//i.test(url.trim());
+    if (tab === "URL") return isValidHttpUrl(url);
     if (tab === "MEDIA") return Boolean(mediaFile) || Boolean(editingQrId);
     if (tab === "BIO") return Boolean(bioPage.pageTitle.trim() && bioLinksValid);
     if (tab === "VCARD") {
@@ -633,12 +711,56 @@ export function StudioView({
           expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
         };
         if (customSlug.trim()) patchBody.customSlug = customSlug.trim().toLowerCase();
-        if (pin.trim()) patchBody.pin = pin.trim();
+        if (clearPin) patchBody.pin = null;
+        else if (pin.trim()) patchBody.pin = pin.trim();
+
         if (tab === "URL") {
-          patchBody.url = url.trim();
+          patchBody.url = normalizeInputUrl(url);
           patchBody.routingRules =
             routingRules && routingRules.rules.length > 0 ? routingRules : null;
+        } else if (tab === "WHATSAPP") {
+          patchBody.url = whatsappPayload;
+        } else if (tab === "VCARD") {
+          patchBody.text = vcardPayload;
+        } else if (tab === "BIO") {
+          patchBody.pageTitle = bioPage.pageTitle.trim();
+          patchBody.bio = bioPage.bio.trim() || null;
+          patchBody.avatarUrl = bioPage.avatarUrl.trim() || null;
+          patchBody.themeColor = bioPage.themeColor;
+          patchBody.links = bioLinks.map(({ id, label, url: linkUrl }) => ({
+            id,
+            label: label.trim(),
+            url: normalizeInputUrl(linkUrl),
+          }));
+        } else if (tab === "MEDIA" && mediaFile) {
+          const uploadMime = inferMediaMimeType(mediaFile);
+          const plan = await apiRequest<UploadPlan>("/api/v1/uploads", {
+            method: "POST",
+            body: JSON.stringify({
+              filename: mediaFile.name,
+              mimeType: uploadMime,
+              bytes: mediaFile.size,
+            }),
+          });
+          const uploadRes = await fetch(plan.uploadUrl, {
+            method: "PUT",
+            headers: {
+              "Content-Type": plan.headers["Content-Type"] || uploadMime,
+            },
+            body: mediaFile,
+          });
+          if (!uploadRes.ok) {
+            throw new Error("The file upload was rejected by storage.");
+          }
+          await apiRequest(`/api/v1/uploads/${plan.uploadId}/complete`, {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
+          patchBody.uploadId = plan.uploadId;
+          setEditingAssetName(mediaFile.name);
+          setMediaFile(null);
         }
+
         const updated = await apiRequest<CreateResult>(
           `/api/v1/qrs/${encodeURIComponent(editingQrId)}`,
           {
@@ -650,6 +772,13 @@ export function StudioView({
           },
         );
         setSavedResult(updated);
+        if (clearPin) {
+          setEditingPinProtected(false);
+          setClearPin(false);
+        } else if (pin.trim()) {
+          setEditingPinProtected(true);
+          setPin("");
+        }
         onToast("Saved changes — printed QR stays valid");
         return;
       }
@@ -670,14 +799,14 @@ export function StudioView({
         body = {
           ...common,
           kind: "URL",
-          url: url.trim(),
+          url: normalizeInputUrl(url),
           routingRules:
             routingRules && routingRules.rules.length > 0
               ? {
                   timezone: routingRules.timezone,
                   rules: routingRules.rules.map((r) => ({
                     ...r,
-                    targetUrl: r.targetUrl.trim(),
+                    targetUrl: normalizeInputUrl(r.targetUrl),
                   })),
                 }
               : undefined,
@@ -901,6 +1030,10 @@ export function StudioView({
             className="q-btn q-btn-sm"
             onClick={() => {
               setEditingQrId(null);
+              setEditingTab(null);
+              setEditingAssetName("");
+              setEditingPinProtected(false);
+              setClearPin(false);
               setSavedResult(null);
               setCustomSlug("");
               setTitle("");
@@ -934,6 +1067,14 @@ export function StudioView({
                   aria-selected={tab === key}
                   className={`q-tab-pill ${tab === key ? "on" : ""}`}
                   onClick={() => {
+                    if (editingQrId && editingTab && key !== editingTab) {
+                      setEditingQrId(null);
+                      setEditingTab(null);
+                      setEditingAssetName("");
+                      setEditingPinProtected(false);
+                      setClearPin(false);
+                      setSavedResult(null);
+                    }
                     setTab(key);
                     setError(undefined);
                   }}
@@ -1024,12 +1165,16 @@ export function StudioView({
                     <strong>
                       {mediaFile
                         ? mediaFile.name
-                        : "Drop PDF, DOC/DOCX, image, audio or video"}
+                        : editingAssetName
+                          ? `Current file: ${editingAssetName} (drop to replace)`
+                          : "Drop PDF, DOC/DOCX, image, audio or video"}
                     </strong>
                     <p className="q-mut">
                       {mediaFile
                         ? `${(mediaFile.size / 1024).toFixed(0)} KB · ${inferMediaMimeType(mediaFile)}`
-                        : "Up to 25 MB · hosted via Quarry short link"}
+                        : editingAssetName
+                          ? "Leave empty to keep existing hosted file, or choose a replacement"
+                          : "Up to 25 MB · hosted via Quarry short link"}
                     </p>
                   </div>
                 </label>
@@ -1251,7 +1396,12 @@ export function StudioView({
                     <p>{bioPage.bio || "Short tagline"}</p>
                     <div className="q-phone-links">
                       {bioLinks.map((l) => (
-                        <span key={l.id}>{l.label || "Link"}</span>
+                        <span
+                          key={l.id}
+                          style={{ color: contrastTextColor(bioPage.themeColor) }}
+                        >
+                          {l.label || "Link"}
+                        </span>
                       ))}
                     </div>
                   </div>
@@ -1500,6 +1650,39 @@ export function StudioView({
                         </a>
                       )}
                     </div>
+                    {(vcard.linkedin.trim() ||
+                      (vcard.instagram || "").trim() ||
+                      (vcard.xHandle || "").trim()) && (
+                      <div className="q-vso">
+                        {vcard.linkedin.trim() && (
+                          <a
+                            href={safeHttpHref(vcard.linkedin)}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            LinkedIn
+                          </a>
+                        )}
+                        {(vcard.instagram || "").trim() && (
+                          <a
+                            href={`https://instagram.com/${(vcard.instagram || "").trim().replace(/^@/, "")}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Instagram
+                          </a>
+                        )}
+                        {(vcard.xHandle || "").trim() && (
+                          <a
+                            href={`https://x.com/${(vcard.xHandle || "").trim().replace(/^@/, "")}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            X
+                          </a>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1579,7 +1762,7 @@ export function StudioView({
 
             {customTab === "style" && (
               <div className="q-form-stack">
-                <div className="q-style-row">
+                <div className="q-style-row" ref={colorRowRef}>
                   <div className="q-field">
                     <span>Dot shape</span>
                     <div className="q-seg3" role="group" aria-label="Dot shape">
@@ -1641,16 +1824,19 @@ export function StudioView({
                           <input
                             type="text"
                             maxLength={7}
-                            value={styleConfig.darkColor}
+                            value={fgHexDraft}
                             onChange={(e) => {
-                              const v = e.target.value;
-                              if (/^#[0-9a-f]{6}$/i.test(v)) {
+                              const raw = e.target.value;
+                              const next = raw.startsWith("#") ? raw : `#${raw}`;
+                              setFgHexDraft(next);
+                              if (/^#[0-9a-f]{6}$/i.test(next)) {
                                 setStyleConfig((s) => ({
                                   ...s,
-                                  darkColor: v.toLowerCase(),
+                                  darkColor: next.toLowerCase(),
                                 }));
                               }
                             }}
+                            onBlur={() => setFgHexDraft(styleConfig.darkColor)}
                             aria-label="Dots hex color"
                           />
                         </div>
@@ -1699,16 +1885,19 @@ export function StudioView({
                           <input
                             type="text"
                             maxLength={7}
-                            value={styleConfig.lightColor}
+                            value={bgHexDraft}
                             onChange={(e) => {
-                              const v = e.target.value;
-                              if (/^#[0-9a-f]{6}$/i.test(v)) {
+                              const raw = e.target.value;
+                              const next = raw.startsWith("#") ? raw : `#${raw}`;
+                              setBgHexDraft(next);
+                              if (/^#[0-9a-f]{6}$/i.test(next)) {
                                 setStyleConfig((s) => ({
                                   ...s,
-                                  lightColor: v.toLowerCase(),
+                                  lightColor: next.toLowerCase(),
                                 }));
                               }
                             }}
+                            onBlur={() => setBgHexDraft(styleConfig.lightColor)}
                             aria-label="Background hex color"
                           />
                         </div>
@@ -1802,10 +1991,11 @@ export function StudioView({
                     file={pendingCropFile}
                     circle={false}
                     onApply={(_c, dataUrl) => {
+                      const fileName = pendingCropFile.name;
                       const img = new Image();
                       img.onload = () => {
                         setBlendImage(img);
-                        setBlendPhotoName(pendingCropFile.name);
+                        setBlendPhotoName(fileName);
                         setPendingCropFile(null);
                         updateBlend({ offsetX: 0, offsetY: 0, scale: 1 });
                         onToast("1:1 image applied");
@@ -1990,14 +2180,19 @@ export function StudioView({
               <div className="q-form-stack">
                 <div className="q-grid3">
                   <label className="q-field">
-                    <span>Access PIN (4–12 digits)</span>
+                    <span>
+                      {editingPinProtected ? "Replace PIN" : "Access PIN (4–12 digits)"}
+                    </span>
                     <input
                       type="password"
                       inputMode="numeric"
                       maxLength={12}
                       value={pin}
-                      onChange={(e) => setPin(e.target.value)}
-                      placeholder="Optional"
+                      onChange={(e) => {
+                        setPin(e.target.value);
+                        if (e.target.value) setClearPin(false);
+                      }}
+                      placeholder={editingPinProtected ? "PIN set" : "Optional"}
                     />
                   </label>
                   <label className="q-field">
@@ -2019,6 +2214,20 @@ export function StudioView({
                     />
                   </label>
                 </div>
+                {editingPinProtected && (
+                  <label className="q-tg-compact">
+                    <input
+                      type="checkbox"
+                      className="q-sw"
+                      checked={clearPin}
+                      onChange={(e) => {
+                        setClearPin(e.target.checked);
+                        if (e.target.checked) setPin("");
+                      }}
+                    />
+                    <span>Remove existing PIN lock</span>
+                  </label>
+                )}
                 {tab === "URL" && (
                   <ScheduleRedirectsEditor
                     compact

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createQrSchema } from "./validation.js";
+import { createQrSchema, updateQrSchema } from "./validation.js";
 
 test("createQrSchema accepts an ordered multi-link bio page", () => {
   const parsed = createQrSchema.parse({
@@ -50,4 +50,17 @@ test("createQrSchema persists optional styleConfig with rounded/form settings", 
   assert.equal(parsed.kind, "URL");
   assert.equal(parsed.styleConfig?.dotStyle, "rounded");
   assert.equal(parsed.styleConfig?.imageMode, "form");
+});
+
+test("updateQrSchema validates BIO page fields and optional styleConfig", () => {
+  const updated = updateQrSchema.parse({
+    title: "Updated Links",
+    pageTitle: "Updated Bio",
+    themeColor: "#5a4bf2",
+    links: [{ id: "site", label: "Site", url: "https://example.com" }],
+    styleConfig: null,
+  });
+  assert.equal(updated.pageTitle, "Updated Bio");
+  assert.equal(updated.links?.length, 1);
+  assert.equal(updated.styleConfig, null);
 });

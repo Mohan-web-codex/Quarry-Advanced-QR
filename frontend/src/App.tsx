@@ -156,13 +156,11 @@ function WorkspaceShell() {
   }, []);
 
   function openStudioWithUrl(prefillUrl?: string) {
-    if (prefillUrl) {
-      setStudioSeed({
-        key: Date.now(),
-        tab: "URL",
-        url: prefillUrl,
-      });
-    }
+    setStudioSeed({
+      key: Date.now(),
+      tab: "URL",
+      ...(prefillUrl ? { url: prefillUrl } : {}),
+    });
     navigate("studio");
   }
 
@@ -255,13 +253,13 @@ function WorkspaceShell() {
                     initialTab={templatesTab}
                     onUseTemplate={handleUseTemplate}
                     onEditInStudio={handleEditFromHistory}
-                    onCreateQr={() => navigate("studio")}
+                    onCreateQr={() => openStudioWithUrl()}
                     onToast={showToast}
                   />
                 )}
                 {route === "bulk" && <BulkGenerator onToast={showToast} />}
                 {route === "analytics" && (
-                  <AnalyticsPage onCreateQr={() => navigate("studio")} />
+                  <AnalyticsPage onCreateQr={() => openStudioWithUrl()} />
                 )}
                 {route === "developers" && <DevelopersPage onToast={showToast} />}
               </Suspense>

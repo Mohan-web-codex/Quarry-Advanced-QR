@@ -56,24 +56,33 @@ export function CropWidget({
     }
   }, [zoom, circle]);
 
+  const drawRef = useRef<() => void>(() => {});
+  drawRef.current = draw;
+
   useEffect(() => {
+    let cancelled = false;
     const reader = new FileReader();
     reader.onload = () => {
+      if (cancelled) return;
       const next = new Image();
       next.onload = () => {
+        if (cancelled) return;
         imageRef.current = next;
         offsetRef.current = { x: 0, y: 0 };
         setZoom(1);
-        draw();
+        drawRef.current();
       };
       next.src = String(reader.result);
     };
     reader.readAsDataURL(file);
-  }, [file, draw]);
+    return () => {
+      cancelled = true;
+    };
+  }, [file]);
 
   useEffect(() => {
     draw();
-  }, [zoom, draw]);
+  }, [draw]);
 
   useEffect(() => {
     const clearDrag = () => {

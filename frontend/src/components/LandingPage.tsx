@@ -157,10 +157,19 @@ export function LandingPage({
 
     function layoutOrbit(angleOffset: number) {
       if (!stage) return;
+      if (window.innerWidth <= 768) {
+        pillRefs.current.forEach((pill) => {
+          if (!pill) return;
+          pill.style.transform = "";
+          pill.style.zIndex = "";
+          pill.style.opacity = "";
+        });
+        return;
+      }
       const w = stage.clientWidth;
       const h = stage.clientHeight;
-      const rx = w < 520 ? Math.max(84, w * 0.31) : Math.min(w * 0.44, 285);
-      const ry = w < 520 ? h * 0.31 : h * 0.34;
+      const rx = Math.min(w * 0.44, 285);
+      const ry = h * 0.34;
       pillRefs.current.forEach((pill, i) => {
         if (!pill) return;
         const a = angleOffset + (i * Math.PI) / 2;
@@ -174,7 +183,9 @@ export function LandingPage({
     }
 
     layoutOrbit(0);
-    if (reducedMotion) return;
+    const onResize = () => layoutOrbit(0);
+    window.addEventListener("resize", onResize, { passive: true });
+    if (reducedMotion) return () => window.removeEventListener("resize", onResize);
 
     let rafId = 0;
     let rot = 0;
@@ -198,7 +209,10 @@ export function LandingPage({
     };
 
     rafId = window.requestAnimationFrame(frame);
-    return () => window.cancelAnimationFrame(rafId);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.cancelAnimationFrame(rafId);
+    };
   }, [reducedMotion, userPicked]);
 
   // Draw feature showcase canvases
@@ -312,7 +326,14 @@ export function LandingPage({
     <div className="q-landing">
       <header className="q-topnav">
         <div className="q-wrap q-nb">
-          <BrandLogo onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} />
+          <BrandLogo
+            onClick={() =>
+              window.scrollTo({
+                top: 0,
+                behavior: reducedMotion ? "auto" : "smooth",
+              })
+            }
+          />
           <nav className="q-nl" aria-label="Landing navigation">
             <a href="#features">Features</a>
             <a

@@ -151,7 +151,9 @@ export function inferMediaMimeType(file: Pick<File, "name" | "type">): string {
     rawType &&
     rawType !== "application/octet-stream" &&
     rawType !== "binary/octet-stream" &&
-    !(rawType === "application/zip" && ext === ".docx")
+    !((rawType === "application/zip" || rawType === "application/x-zip-compressed") &&
+      ext === ".docx") &&
+    !(rawType === "application/vnd.ms-office" && (ext === ".doc" || ext === ".docx"))
   ) {
     if (rawType === "image/jpg") return "image/jpeg";
     if (rawType === "application/x-msword" || rawType === "application/vnd.ms-word") {

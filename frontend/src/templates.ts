@@ -41,13 +41,13 @@ export const QR_TEMPLATES: QrTemplateItem[] = [
     artworkKind: "cake",
     styleConfig: {
       ...defaultStyleConfig,
-      darkColor: "#c2410c",
-      lightColor: "#fff9e6",
+      darkColor: "#9a3412",
+      lightColor: "#fffdf2",
       dotStyle: "dot",
       frameStyle: "CUSTOM",
       customCtaLabel: "You're Invited",
       imageMode: "blend",
-      blend: { opacity: 0.26, scale: 1.0, offsetX: 0, offsetY: 0 },
+      blend: { opacity: 0.16, scale: 1.0, offsetX: 0, offsetY: 0 },
     },
   },
   {
@@ -93,7 +93,7 @@ export const QR_TEMPLATES: QrTemplateItem[] = [
     sampleText: "https://quarry.app/q/launch-night",
     styleConfig: {
       ...defaultStyleConfig,
-      darkColor: "#3730a3",
+      darkColor: "#1e1b4b",
       lightColor: "#ffffff",
       dotStyle: "dot",
       frameStyle: "CUSTOM",

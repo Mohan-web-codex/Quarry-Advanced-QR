@@ -108,7 +108,7 @@ export function ScheduleRedirectsEditor({
           </small>
         </div>
         <button
-          className="button button-secondary compact-button"
+          className="q-btn q-btn-sm"
           type="button"
           onClick={addRule}
         >
@@ -118,7 +118,7 @@ export function ScheduleRedirectsEditor({
 
       {rules.length > 0 && (
         <>
-          <label className="field schedule-tz-field">
+          <label className="q-field schedule-tz-field">
             <span>Timezone</span>
             <select
               value={timezone}
@@ -142,7 +142,7 @@ export function ScheduleRedirectsEditor({
                   </span>
                   <button
                     type="button"
-                    className="text-danger-btn"
+                    className="q-btn q-btn-sm q-btn-dng"
                     onClick={() => removeRule(rule.id)}
                     aria-label={`Remove window ${index + 1}`}
                   >
@@ -151,7 +151,7 @@ export function ScheduleRedirectsEditor({
                 </div>
 
                 <div className="schedule-time-grid">
-                  <label className="field">
+                  <label className="q-field">
                     <span>Start time</span>
                     <input
                       type="time"
@@ -162,7 +162,7 @@ export function ScheduleRedirectsEditor({
                       aria-label={`Window ${index + 1} start time`}
                     />
                   </label>
-                  <label className="field">
+                  <label className="q-field">
                     <span>End time</span>
                     <input
                       type="time"
@@ -195,7 +195,7 @@ export function ScheduleRedirectsEditor({
                   </div>
                 </div>
 
-                <label className="field">
+                <label className="q-field">
                   <span>Target URL</span>
                   <input
                     type="url"
@@ -224,7 +224,7 @@ export function ScheduleRedirectsEditor({
         <div className="schedule-actions">
           <button
             type="button"
-            className="button button-primary compact-button"
+            className="q-btn q-btn-sm q-btn-pri"
             onClick={onSave}
             disabled={saving}
           >

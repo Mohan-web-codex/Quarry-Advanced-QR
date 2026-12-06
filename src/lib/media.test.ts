@@ -36,6 +36,14 @@ test("media allowlist accepts PDF, DOC/DOCX, PNG/JPG/WEBP, MP3/WAV, MP4/WEBM and
     resolveMediaMimeType("application/zip", "report.docx"),
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   );
+  assert.equal(
+    resolveMediaMimeType("application/x-zip-compressed", "report.docx"),
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  );
+  assert.equal(
+    resolveMediaMimeType("application/vnd.ms-office", "memo.doc"),
+    "application/msword",
+  );
   assert.equal(isSupportedMediaType("application/octet-stream", "evil.exe"), false);
   assert.equal(isSupportedMediaType("application/zip", "bundle.zip"), false);
 });

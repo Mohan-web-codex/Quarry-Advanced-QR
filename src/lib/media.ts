@@ -57,7 +57,9 @@ export function resolveMediaMimeType(mimeType: string, filename?: string): strin
     (!canonical ||
       canonical === "application/octet-stream" ||
       canonical === "binary/octet-stream" ||
-      (canonical === "application/zip" && ext === ".docx"))
+      ((canonical === "application/zip" || canonical === "application/x-zip-compressed") &&
+        ext === ".docx") ||
+      (canonical === "application/vnd.ms-office" && (ext === ".doc" || ext === ".docx")))
   ) {
     const inferred = extensionToMime[ext];
     if (inferred) return inferred;

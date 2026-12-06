@@ -6,6 +6,7 @@ import {
   buildSvg,
   colorContrastRatio,
   computeQrGeometry,
+  contrastTextColor,
 } from "./qr-render";
 
 test("computeQrGeometry gives non-zero CTA banner height when CTA is active", () => {
@@ -50,10 +51,24 @@ test("buildSvg omits solid background rect when transparent is true and includes
   );
   assert.match(framedSvg, /Open Menu/);
   assert.match(framedSvg, /width="1024"/);
+
+  const transparentFramedSvg = buildSvg(
+    "https://quarry.app/q/demo",
+    null,
+    0.22,
+    1,
+    { x: 0, y: 0 },
+    "Scan Me",
+    { ...defaultStyleConfig, transparentBg: true, dotStyle: "dot" },
+    true,
+    512,
+  );
+  assert.match(transparentFramedSvg, /fill-rule="evenodd"/);
+  assert.match(transparentFramedSvg, /<circle/);
 });
 
-test("buildPdf generates a valid PDF buffer with CTA frame and rounded dots", async () => {
-  const bytes = await buildPdf(
+test("buildPdf generates a valid PDF buffer with CTA frame and rounded/dot styles", async () => {
+  const bytesRounded = await buildPdf(
     "https://quarry.app/q/menu",
     null,
     0.22,
@@ -62,14 +77,28 @@ test("buildPdf generates a valid PDF buffer with CTA frame and rounded dots", as
     "Scan Me",
     { ...defaultStyleConfig, dotStyle: "rounded" },
   );
-  assert.ok(bytes.byteLength > 500);
-  const header = new TextDecoder().decode(bytes.slice(0, 5));
+  assert.ok(bytesRounded.byteLength > 500);
+  const header = new TextDecoder().decode(bytesRounded.slice(0, 5));
   assert.equal(header, "%PDF-");
+
+  const bytesDot = await buildPdf(
+    "https://quarry.app/q/invite",
+    null,
+    0.22,
+    1,
+    { x: 0, y: 0 },
+    "RSVP",
+    { ...defaultStyleConfig, dotStyle: "dot", transparentBg: true },
+  );
+  assert.ok(bytesDot.byteLength > 500);
+  assert.equal(new TextDecoder().decode(bytesDot.slice(0, 5)), "%PDF-");
 });
 
-test("colorContrastRatio calculates accurate WCAG contrast", () => {
+test("colorContrastRatio and contrastTextColor compute accurate WCAG contrast", () => {
   assert.ok(colorContrastRatio("#14171f", "#ffffff") > 15);
   assert.ok(colorContrastRatio("#cccccc", "#ffffff") < 2);
+  assert.equal(contrastTextColor("#ffe97a"), "#14171f");
+  assert.equal(contrastTextColor("#14171f"), "#ffffff");
 });
 
 test("inferMediaMimeType resolves .doc and .docx when browser omits MIME or reports octet-stream", () => {

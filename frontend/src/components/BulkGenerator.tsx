@@ -491,7 +491,7 @@ export function BulkGenerator({
         </div>
 
         <div className="q-tw">
-          <table>
+          <table className="q-bulk-table">
             <thead>
               <tr>
                 <th>#</th>

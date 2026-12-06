@@ -142,6 +142,16 @@ export const updateQrSchema = z
     styleConfig: stylePresetConfigSchema.nullable().optional(),
     folderId: z.string().trim().min(1).max(64).nullable().optional(),
     uploadId: z.string().min(16).max(64).optional(),
+    pageTitle: z.string().trim().min(1).max(120).optional(),
+    bio: z.string().trim().max(280).nullable().optional(),
+    avatarUrl: z
+      .string()
+      .url()
+      .refine(isHttpUrl, "Only http(s) URLs are allowed")
+      .nullable()
+      .optional(),
+    themeColor: themeColor.optional(),
+    links: bioLinks.optional(),
     expiresAt: z.coerce
       .date()
       .refine(
